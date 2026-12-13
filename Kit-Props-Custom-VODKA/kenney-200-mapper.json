@@ -1,0 +1,21 @@
+{
+  "app": "gta6-mapper",
+  "version": 3,
+  "objects": [
+    {
+      "id": "o1",
+      "model": "kenney_box",
+      "type": "object",
+      "pos": [-1127.4, -1730.56, 3.129],
+      "rot": 0,
+      "size_factor": 2.0,
+      "layer": "Mapping"
+    }
+  ],
+  "camera": {
+    "pos": [-1126.20, -1731.75, 4.04],
+    "target": [-1127.4, -1730.56, 3.39]
+  },
+  "world_edits": {},
+  "world_layers": {}
+}

@@ -53,6 +53,18 @@ func search(q: String, group_id := -1, mode := 0, cached := {}) -> Array:
 			if matches: out.append(m)
 	return out
 
+func add_custom_models(models: Dictionary) -> void:
+	if models.is_empty(): return
+	if groups.is_empty() or groups.back().title != MapperCustomProps.GROUP:
+		groups.append({"title": MapperCustomProps.GROUP, "models": []})
+	for model in models:
+		if by_name.has(model): continue
+		var entry := {"name": model, "label": models[model].label, "type": "object", "group_id": groups.size() - 1,
+			"group": MapperCustomProps.GROUP, "key": "", "dec": "", "custom": true, "verified": model == MapperCustomProps.SAMPLE}
+		by_name[model] = entry
+		groups.back().models.append(entry)
+		total_models += 1
+
 func toggle_favourite(model: String) -> void:
 	if model in favourites: favourites.erase(model)
 	else: favourites.append(model)

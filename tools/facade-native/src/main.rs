@@ -9,6 +9,7 @@ mod ds17_pack;
 mod mapper_export;
 mod native_facade;
 mod placement_cache;
+mod prop_trial;
 mod resource_pack;
 mod overlay_format;
 mod survey;
@@ -511,6 +512,25 @@ fn carve(model: &Rpf9Sections, collision: &Path, output: &Path, opening: Opening
 
 fn run(args: &[String]) -> Result<()> {
     match (args.first().map(String::as_str), args.len()) {
+        (Some("export-kenney-box-trial"), 5 | 6) => prop_trial::export_box(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]),
+            args.get(5).map(|value| value.parse::<f32>()).transpose()?.unwrap_or(1.0),
+        ),
+        (Some("export-kenney-bench-trial"), 5) => prop_trial::export_bench(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]),
+        ),
+        (Some("extract-kenney-box-donor"), 4) => prop_trial::extract_donor(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]),
+        ),
+        (Some("materialize-resource-overlay"), 5) => tequesta_export::materialize_overlay(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]),
+        ),
+        (Some("verify-materialized-overlay"), 4) => tequesta_export::verify_materialized_overlay(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]),
+        ),
+        (Some("refresh-materialized-overlay"), 6) => tequesta_export::refresh_materialized_overlay(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), Path::new(&args[5]),
+        ),
         (Some("export-mapper-addon" | "export-mapper-rt-test"), 5) => mapper_export::export(
             Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]),
             args[0] == "export-mapper-rt-test",
@@ -558,6 +578,12 @@ fn run(args: &[String]) -> Result<()> {
         (Some("carve-panel"), 11) => carve(&read_model(Path::new(&args[1]), args[2].parse()?)?, Path::new(&args[3]), Path::new(&args[4]), Opening::new(point(&args[5..8])?, point(&args[8..11])?)?),
         _ => Err([
             "Commandes de facade-native",
+            "  export-kenney-box-trial <levels.rpf> <exécutable-local> <drawable-converti> <addon-essai.rpfmod>",
+            "  export-kenney-bench-trial <levels.rpf> <exécutable-local> <drawable-converti> <addon-essai.rpfmod>",
+            "  extract-kenney-box-donor <levels.rpf> <exécutable-local> <nouveau-drawable>",
+            "  materialize-resource-overlay <rpf-original> <exécutable-local> <addon.rpfmod> <nouvelle-archive.rpf>",
+            "  verify-materialized-overlay <rpf-original> <addon.rpfmod> <copie-locale.rpf>",
+            "  refresh-materialized-overlay <rpf-original> <exécutable-local> <ancien-addon.rpfmod> <nouvel-addon.rpfmod> <copie-locale.rpf>",
             "  export-mapper-addon <rpf-original> <exécutable-local> <lot.tsv> <nouvel-addon.rpfmod>",
             "  export-mapper-rt-test <rpf-original> <exécutable-local> <lot.tsv> <addon-essai.rpfmod>",
             "  export-ds17-addon <rpf-original> <exécutable-local> <nouvel-addon.rpfmod>",

@@ -322,6 +322,89 @@ pub(super) fn open_overlay(path: &Path) -> Result<overlay_format::Overlay> {
     Ok(overlay_format::Overlay::decode(&bytes)?)
 }
 
+pub(super) fn materialize_overlay(source: &Path, exe: &Path, addon: &Path, out: &Path) -> Result<()> {
+    if out.exists() {
+        return Err("L’archive de destination existe déjà".into());
+    }
+    let overlay = open_overlay(addon)?;
+    let keys = GtaViKeys::for_install_with(None, Some(exe))?.ok_or("Exécutable local incompatible avec l’archive")?;
+    let mut original = fs::File::open(source)?;
+    overlay.verify_source(&mut original)?;
+    for (start, end) in every_table_span(&mut original, &keys)? {
+        if overlay.intersects(start, usize::try_from(end - start)?) {
+            return Err("L’add-on touche une table RPF9 signée".into());
+        }
+    }
+    original.seek(SeekFrom::Start(0))?;
+
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
+    let staging = out.with_extension(format!("rpf.{}-{nonce}.tmp", std::process::id()));
+    let mut output = fs::OpenOptions::new().read(true).write(true).create_new(true).open(&staging)?;
+    let written = (|| -> Result<()> {
+        let mut bytes = vec![0; 8 << 20];
+        let mut offset = 0;
+        loop {
+            let count = original.read(&mut bytes)?;
+            if count == 0 { break; }
+            overlay.apply(offset, &mut bytes[..count]);
+            output.write_all(&bytes[..count])?;
+            offset += count as u64;
+        }
+        output.sync_all()?;
+        overlay.verify_applied(&mut output)?;
+        Ok(())
+    })();
+    drop(output);
+    let published = written.and_then(|_| {
+        verify_rpf_tables(source, &staging, exe)?;
+        fs::hard_link(&staging, out)?;
+        Ok(())
+    });
+    let _ = fs::remove_file(staging);
+    published?;
+    println!("{} blocs relus dans l’archive de ressources locale", overlay.count());
+    Ok(())
+}
+
+pub(super) fn verify_materialized_overlay(source: &Path, addon: &Path, copy: &Path) -> Result<()> {
+    let overlay = open_overlay(addon)?;
+    overlay.verify_source(&mut fs::File::open(source)?)?;
+    overlay.verify_applied(&mut fs::File::open(copy)?)?;
+    Ok(())
+}
+
+pub(super) fn refresh_materialized_overlay(source: &Path, exe: &Path, prior: &Path, next: &Path, copy: &Path) -> Result<()> {
+    let before = open_overlay(prior)?;
+    let after = open_overlay(next)?;
+    if !before.same_ranges(&after) || copy.symlink_metadata()?.file_type().is_symlink() {
+        return Err("La révision suivante doit conserver les mêmes blocs dans une copie locale régulière".into());
+    }
+    let mut original = fs::File::open(source)?;
+    before.verify_source(&mut original)?;
+    let mut file = fs::OpenOptions::new().read(true).write(true).open(copy)?;
+    before.verify_applied(&mut file)?;
+    if before.verify_source(&mut file).is_ok() {
+        return Err("Le chemin vise une archive qui contient encore les blocs d’origine".into());
+    }
+    let keys = GtaViKeys::for_install_with(None, Some(exe))?.ok_or("Exécutable local incompatible avec l’archive")?;
+    for (start, end) in every_table_span(&mut original, &keys)? {
+        if after.intersects(start, usize::try_from(end - start)?) {
+            return Err("L’add-on touche une table RPF9 signée".into());
+        }
+    }
+    verify_rpf_tables(source, copy, exe)?;
+    if let Err(error) = after.write_blocks(&mut file).and_then(|_| file.sync_all())
+        .and_then(|_| after.verify_applied(&mut file))
+    {
+        before.write_blocks(&mut file)?;
+        file.sync_all()?;
+        before.verify_applied(&mut file)?;
+        return Err(error.into());
+    }
+    println!("{} blocs relus dans la nouvelle révision de la copie locale", after.count());
+    Ok(())
+}
+
 pub(super) fn write_compact(original: &mut fs::File, keys: &GtaViKeys, plans: &[PatchPlan], patches: &[BodyPatch], out: &Path) -> Result<()> {
     let mut changes: Vec<_> = plans.iter().flat_map(PatchPlan::replacements).collect();
     changes.sort_unstable_by_key(|entry| entry.0);

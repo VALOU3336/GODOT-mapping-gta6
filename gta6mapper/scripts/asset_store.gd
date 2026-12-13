@@ -6,6 +6,7 @@ signal message(text: String)
 signal catalogue_progress(progress: Dictionary)
 var index: Dictionary = {}
 var raw_index: Dictionary = {}
+var custom_sources: Dictionary = {}
 var scenes: Dictionary = {}
 var bounds: Dictionary = {}
 var pending: Array = []
@@ -40,17 +41,23 @@ func reload_index() -> void:
 		if data is Dictionary: raw_index = data
 	catalogue_output = MapperPaths.cache() + "/catalogue/scenes-v1/" + MapperPaths.game().replace("\\", "/").trim_suffix("/").to_lower().sha256_text().left(16)
 	index = raw_index.duplicate()
+	index.merge(custom_sources, true)
 	if not DirAccess.dir_exists_absolute(catalogue_output): return
 	for file_name in DirAccess.get_files_at(catalogue_output):
 		if file_name.ends_with(".scn") and not file_name.begins_with("."):
 			index[file_name.get_basename()] = catalogue_output + "/" + file_name
+
+func add_custom_sources(models: Dictionary) -> void:
+	for model in models:
+		custom_sources[model] = str(models[model].path)
+		index[model] = custom_sources[model]
 
 func start_catalogue(models: Array) -> void:
 	if catalogue_pid >= 0: return
 	reload_index()
 	var inputs := {}
 	for model in models:
-		inputs[model] = str(raw_index.get(model, ""))
+		inputs[model] = str(custom_sources.get(model, raw_index.get(model, "")))
 	var job := MapperPaths.cache() + "/catalogue/jobs/%d_%d" % [OS.get_process_id(), Time.get_ticks_msec()]
 	if DirAccess.make_dir_recursive_absolute(catalogue_output) != OK:
 		message.emit("Impossible d’écrire dans le cache du catalogue")
@@ -141,7 +148,10 @@ func request(model: String, convert := true) -> void:
 	if scenes.has(model) or model in pending or current == model or jobs.has(model) or model in conversion_queue:
 		return
 	var prepared := catalogue_output + "/" + model + ".scn"
-	if model.is_valid_filename() and FileAccess.file_exists(prepared):
+	if custom_sources.has(model):
+		index[model] = custom_sources[model]
+		pending.append(model)
+	elif model.is_valid_filename() and FileAccess.file_exists(prepared):
 		index[model] = prepared
 		pending.append(model)
 	elif index.has(model) and FileAccess.file_exists(str(index[model])):
@@ -210,7 +220,7 @@ func _process(dt: float) -> void:
 		worker.start(_read.bind(str(index.get(current, "")), str(raw_index.get(current, ""))))
 
 func _read(path: String, fallback: String):
-	if path.ends_with(".scn"):
+	if path.ends_with(".scn") or path == MapperCustomProps.SAMPLE_RESOURCE:
 		var packed := ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
 		if packed != null: return {"packed": packed}
 		path = fallback

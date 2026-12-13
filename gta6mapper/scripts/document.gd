@@ -1,6 +1,9 @@
 class_name MapperDocument
 extends RefCounted
 
+const MIN_SIZE_FACTOR := 0.25
+const MAX_SIZE_FACTOR := 4.0
+
 var objects: Array = []
 var selection: Array = []
 var world_edits: Dictionary = {}
@@ -52,6 +55,7 @@ func add(model: Dictionary, pos: Array) -> Dictionary:
 	var o = {"id": "o" + str(seq), "model": model.name, "pos": pos.duplicate(), "rot": 0.0,
 		"type": model.get("type", "object"), "key": model.key, "dec": model.dec,
 		"locked": false, "hidden": false, "enabled": true, "layer": "Mapping"}
+	if model.get("custom", false): o.custom = true
 	seq += 1
 	objects.append(o)
 	return o
@@ -146,10 +150,17 @@ func load_text(text: String, catalogue: Dictionary) -> bool:
 			"type": str(row.get("type", meta.get("type", "object"))), "key": meta.key, "dec": meta.dec,
 			"locked": bool(row.get("locked", false)), "hidden": bool(row.get("hidden", false)),
 			"enabled": bool(row.get("enabled", true)), "layer": str(row.get("layer", "Mapping"))})
+		if meta.get("custom", false): cleaned.back().custom = true
 		if block != null:
 			cleaned.back().block_size = block
 			cleaned.back().type = "editor_block"
 			cleaned.back().enabled = false
+		if row.has("size_factor"):
+			var factor = row.size_factor
+			if not meta.get("custom", false) or not valid_size_factor(factor):
+				error = "Taille de prop personnalisé invalide : " + model
+				return false
+			cleaned.back().size_factor = float(factor)
 		var visual_basis = row.get("visual_basis")
 		if visual_basis != null:
 			if not visual_basis is Array or not MapperWorldEdit.valid_transform(visual_basis + [0.0, 0.0, 0.0]):
@@ -170,14 +181,21 @@ func project_json(camera := {}) -> String:
 
 static func object_basis(item: Dictionary) -> Basis:
 	var heading := Basis(Vector3.UP, deg_to_rad(float(item.rot)))
-	if not item.has("visual_basis"): return heading
-	return heading * MapperWorldEdit.unpack_transform(item.visual_basis + [0.0, 0.0, 0.0]).basis
+	if item.has("visual_basis"):
+		heading *= MapperWorldEdit.unpack_transform(item.visual_basis + [0.0, 0.0, 0.0]).basis
+	return heading.scaled(Vector3.ONE * size_factor(item))
+
+static func valid_size_factor(value: Variant) -> bool:
+	return (value is float or value is int) and float(value) >= MIN_SIZE_FACTOR and float(value) <= MAX_SIZE_FACTOR
+
+static func size_factor(item: Dictionary) -> float:
+	return float(item.get("size_factor", 1.0))
 
 func placements_text() -> String:
 	error = ""
 	var lines = PackedStringArray()
 	for o in objects:
-		if o.has("block_size") or o.has("visual_basis") or not o.get("enabled", true): continue
+		if o.has("block_size") or o.has("visual_basis") or o.get("custom", false) or not o.get("enabled", true): continue
 		if o.type not in ["object", "vehicle"]:
 			error = "Type non pris en charge par MapLoader : " + str(o.type)
 			return ""

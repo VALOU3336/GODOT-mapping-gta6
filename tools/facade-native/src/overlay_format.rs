@@ -1,5 +1,5 @@
 //! A bounded list of replacement ranges for one immutable RPF9 archive.
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 
 pub const MAGIC: &[u8; 8] = b"RPF9OVL1";
 pub const MAX_BYTES: usize = 16 << 20;
@@ -89,6 +89,39 @@ impl Overlay {
     }
 
     pub fn count(&self) -> usize { self.blocks.len() }
+
+    pub fn verify_applied(&self, archive: &mut (impl Read + Seek)) -> io::Result<()> {
+        if archive.seek(SeekFrom::End(0))? != self.archive_len {
+            return Err(invalid("Patched RPF9 archive size differs from the addon"));
+        }
+        let mut bytes = Vec::new();
+        for block in &self.blocks {
+            archive.seek(SeekFrom::Start(block.offset))?;
+            bytes.resize(block.data.len(), 0);
+            archive.read_exact(&mut bytes)?;
+            if bytes.as_slice() != block.data.as_ref() {
+                return Err(invalid("Patched RPF9 block differs from the addon"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Also used to restore a verified local copy if a refresh fails.
+    pub fn write_blocks(&self, archive: &mut (impl Write + Seek)) -> io::Result<()> {
+        for block in &self.blocks {
+            archive.seek(SeekFrom::Start(block.offset))?;
+            archive.write_all(&block.data)?;
+        }
+        Ok(())
+    }
+
+    pub fn same_ranges(&self, other: &Self) -> bool {
+        self.archive_len == other.archive_len && self.blocks.len() == other.blocks.len()
+            && self.blocks.iter().zip(&other.blocks).all(|(left, right)| {
+                left.offset == right.offset && left.end() == right.end()
+                    && left.original_hash == right.original_hash
+            })
+    }
 
     fn overlaps(&self, offset: u64, len: usize) -> impl Iterator<Item = &Block> {
         let first = self.blocks.partition_point(|block| block.end() <= offset);

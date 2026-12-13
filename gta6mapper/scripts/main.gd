@@ -10,6 +10,7 @@ const FacadeExport = preload("res://scripts/facade_export.gd")
 const FolderExport = preload("res://scripts/folder_export.gd")
 const Studio = preload("res://scripts/preview_studio.gd")
 const SixNGPanel = preload("res://scripts/sixng_panel.gd")
+const CustomProps = preload("res://scripts/custom_props.gd")
 var cat = Cat.new()
 var doc = Doc.new()
 var assets: MapperAssetStore
@@ -54,6 +55,12 @@ var inspector: VBoxContainer
 var property_title: Label
 var duplicate_prop_button: Button
 var fields: Array = []
+var size_panel: VBoxContainer
+var size_input: SpinBox
+var size_reset: Button
+var size_dimensions: Label
+var size_trial: Button
+var prop_trial: Dictionary = {}
 var lock_check: CheckBox
 var hide_check: CheckBox
 var export_check: CheckBox
@@ -102,6 +109,7 @@ func _ready() -> void:
 	cat.load_from("res://data/catalogue_full.json")
 	assets = Assets.new()
 	add_child(assets)
+	register_custom_props()
 	assets.ready_model.connect(_model_ready)
 	assets.message.connect(status)
 	world_tools = MapperWorldTools.new(self)
@@ -109,8 +117,8 @@ func _ready() -> void:
 	build_world()
 	world_tools.attach()
 	refresh_catalogue()
-	prepare_cached_thumbnails.call_deferred()
 	refresh_objects()
+	if "--test-mode" not in OS.get_cmdline_user_args(): prepare_cached_thumbnails.call_deferred()
 	var auto = MapperPaths.cache() + "/autosave.json"
 	if FileAccess.file_exists(auto) and "--test-mode" not in OS.get_cmdline_user_args():
 		startup_restore = AcceptDialog.new()
@@ -337,7 +345,10 @@ func menu(parent: Node, text: String, items: Array, action: Callable) -> void:
 	m.get_popup().about_to_popup.connect(func(): if cam != null: cam.stop())
 
 func build_catalogue_ui(left: VBoxContainer) -> void:
-	label("Catalogue des modèles", left)
+	var heading := row(left)
+	var title := label("Catalogue des modèles", heading)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button("Importer GLB…", heading, import_custom_prop, "Ajoute un prop statique à la bibliothèque du Mapper")
 	search = LineEdit.new()
 	search.placeholder_text = "Nom, barrière, voiture, arbre…"
 	search.text_changed.connect(func(_s): page = 0; if search_timer != null: search_timer.start())
@@ -415,6 +426,7 @@ func build_inspector_ui(right: VBoxContainer) -> void:
 	property_title = label("Aucune sélection", inspector)
 	property_title.autowrap_mode = TextServer.AUTOWRAP_WORD
 	duplicate_prop_button = button("Dupliquer", inspector, duplicate_selection, "Ctrl+D · crée une copie à côté")
+	build_size_controls()
 	var pg = GridContainer.new()
 	pg.columns = 2
 	inspector.add_child(pg)
@@ -444,7 +456,50 @@ func build_inspector_ui(right: VBoxContainer) -> void:
 	export_check.toggled.connect(toggle_flag.bind("enabled"))
 	inspector.add_child(export_check)
 	button("Plaquer sur la carte", inspector, ground_selection)
-	label("Échelle et inclinaison : non exportables\npar le MapLoader actuel.", inspector, true)
+
+func build_size_controls() -> void:
+	size_panel = VBoxContainer.new()
+	inspector.add_child(size_panel)
+	size_panel.add_child(HSeparator.new())
+	label("Taille du prop", size_panel)
+	var controls := row(size_panel)
+	size_input = spin(controls, 100, Doc.MIN_SIZE_FACTOR * 100, Doc.MAX_SIZE_FACTOR * 100, 1)
+	size_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	size_input.suffix = "%"
+	size_input.tooltip_text = "Échelle uniforme sur les trois axes, autour du point de placement"
+	size_input.value_changed.connect(change_prop_size)
+	size_reset = button("Réinitialiser", controls, func(): change_prop_size(100), "Rétablit la taille du modèle d’origine")
+	size_dimensions = label("", size_panel, true)
+	size_trial = button("Tester en jeu", size_panel, start_prop_trial, "Prépare le maillage et la collision de la caisse puis lance le port VODKA installé")
+	size_panel.hide()
+
+func register_custom_props() -> void:
+	var models := CustomProps.models()
+	cat.add_custom_models(models)
+	assets.add_custom_sources(models)
+
+func import_custom_prop() -> void:
+	cam.stop()
+	var dialog := FileDialog.new()
+	dialog.title = "Importer un prop personnalisé"
+	dialog.access = FileDialog.ACCESS_FILESYSTEM
+	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	dialog.use_native_dialog = true
+	dialog.filters = PackedStringArray(["*.glb ; Modèle glTF binaire"])
+	dialog.file_selected.connect(func(path: String):
+		var result := CustomProps.import_file(path)
+		if result.has("error"):
+			show_export_result("Import GLB refusé", result.error)
+		else:
+			register_custom_props()
+			if categories.item_count < cat.groups.size() + 1: categories.add_item(CustomProps.GROUP)
+			select_catalogue_model(result.model)
+			status("Prop importé · place-le dans la vue 3D pour régler sa taille.")
+		dialog.queue_free()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	ui.add_child(dialog)
+	dialog.popup_centered_ratio(0.7)
 
 
 func build_world() -> void:
@@ -612,7 +667,7 @@ func render_catalogue() -> void:
 		var prefix = "★ " if m.name in cat.favourites else ""
 		var icon: Texture2D = displayed_icons.get(m.name)
 		if icon == null: icon = catalogue_icon(m.name)
-		catalogue.add_item(prefix + str(m.name), icon)
+		catalogue.add_item(prefix + str(m.label if m.get("custom", false) else m.name), icon)
 		var idx = catalogue.item_count - 1
 		catalogue.set_item_metadata(idx, m.name)
 		catalogue.set_item_tooltip(idx, "%s\n%s · %s\n%s" % [m.name, m.group, m.type, "Aperçu local disponible" if assets.index.has(m.name) else "Préparation automatique à la sélection"])
@@ -666,6 +721,7 @@ func show_preview() -> void:
 	preview_title.text = chosen
 	if chosen.is_empty(): return
 	var meta = cat.by_name[chosen]
+	if meta.get("custom", false): preview_title.text = meta.label
 	var node = assets.instance(chosen)
 	if node == null:
 		var loading := "Chargement de l’aperçu…" if assets.index.has(chosen) else "Préparation de la géométrie…"
@@ -689,6 +745,7 @@ func _model_ready(model: String) -> void:
 		show_preview()
 		save_thumbnail(model)
 	if placing and chosen == model: refresh_ghost()
+	if doc.selection.size() == 1 and doc.get_object(doc.selection[0]).get("model") == model: refresh_selection()
 	refresh_catalogue()
 	refresh_selection()
 
@@ -825,7 +882,8 @@ func refresh_scene_list() -> void:
 	scene_list.clear()
 	for o in doc.objects:
 		if not scene_filter.text.is_empty() and not (str(o.model) + " " + str(o.layer)).to_lower().contains(scene_filter.text.to_lower()): continue
-		var text = str(o.model)
+		var meta: Dictionary = cat.by_name.get(o.model, {})
+		var text = str(meta.label if meta.get("custom", false) else o.model)
 		if o.locked: text = "[V] " + text
 		if o.hidden: text = "[M] " + text
 		if not o.enabled: text = "[hors export] " + text
@@ -844,7 +902,10 @@ func refresh_selection() -> void:
 	sync_lock = true
 	var single = doc.selection.size() == 1
 	var o = doc.get_object(str(doc.selection[0])) if single else {}
+	var meta: Dictionary = cat.by_name.get(o.get("model", ""), {})
+	var custom := bool(meta.get("custom", false))
 	property_title.text = str(o.get("model", "%d objets sélectionnés" % doc.selection.size()))
+	if custom: property_title.text = meta.label
 	duplicate_prop_button.disabled = doc.selection.is_empty()
 	for i in fields.size():
 		fields[i].editable = single and not o.get("locked", false)
@@ -855,8 +916,11 @@ func refresh_selection() -> void:
 	hide_check.set_pressed_no_signal(bool(o.get("hidden", false)))
 	export_check.set_pressed_no_signal(bool(o.get("enabled", true)))
 	export_check.disabled = single and o.has("block_size")
-	type_opt.disabled = not single or o.has("block_size")
+	export_check.visible = not custom
+	type_opt.disabled = not single or o.has("block_size") or custom
 	if single and not o.has("block_size"): type_opt.select(["object", "vehicle", "ped"].find(o.type))
+	size_panel.visible = custom
+	if custom: refresh_prop_size(o)
 	gizmo.active = not doc.selection.is_empty() and world_tools.mode == 0
 	gizmo.mode = transform_mode
 	if not doc.selection.is_empty():
@@ -872,6 +936,53 @@ func refresh_selection() -> void:
 		outline.mesh = box_lines(box.grow(0.03))
 		outline.transform = nodes[o.id].transform
 	sync_lock = false
+
+func refresh_prop_size(item: Dictionary) -> void:
+	var factor := Doc.size_factor(item)
+	size_input.set_value_no_signal(factor * 100.0)
+	size_input.editable = not item.locked
+	size_reset.disabled = item.locked or is_equal_approx(factor, 1.0)
+	var size: Vector3 = object_bounds(item).size * factor
+	size_dimensions.text = "%.2f × %.2f × %.2f m  ·  L × P × H" % [size.x, size.z, size.y] if assets.bounds.has(item.model) else "Mesure du modèle en cours…"
+	size_trial.visible = item.model == CustomProps.SAMPLE
+	var available := CustomProps.trial_available(MapperPaths.root())
+	size_trial.disabled = not available or not prop_trial.is_empty() or item.has("visual_basis")
+	size_trial.tooltip_text = "Lance VODKA avec la caisse et sa collision à cette taille" if available else "Un bac d’essai Kenney local et VODKA sont requis"
+	if not size_trial.visible: size_dimensions.text += "\nAperçu éditeur · ressource de jeu à préparer"
+
+func change_prop_size(percent: float) -> void:
+	if sync_lock or doc.selection.size() != 1: return
+	var item := doc.get_object(str(doc.selection[0]))
+	var factor := percent / 100.0
+	if not item.get("custom", false) or item.locked or not Doc.valid_size_factor(factor) or is_equal_approx(Doc.size_factor(item), factor): return
+	doc.checkpoint()
+	if is_equal_approx(factor, 1.0): item.erase("size_factor")
+	else: item.size_factor = factor
+	refresh_objects()
+
+func start_prop_trial() -> void:
+	if not prop_trial.is_empty() or doc.selection.size() != 1: return
+	var item := doc.get_object(str(doc.selection[0]))
+	if item.get("model") != CustomProps.SAMPLE or item.has("visual_basis"): return
+	var started := CustomProps.launch_trial(MapperPaths.root(), MapperPaths.game(), item)
+	if started.has("error"):
+		show_export_result("Essai Kenney indisponible", started.error)
+		return
+	prop_trial = started
+	refresh_selection()
+	status("Préparation de la caisse Kenney et de sa collision…")
+	var report := str(started.path) + "/result.json"
+	while not shutting_down and not FileAccess.file_exists(report) and OS.is_process_running(started.pid):
+		await get_tree().create_timer(0.25).timeout
+	prop_trial = {}
+	if shutting_down: return
+	refresh_selection()
+	var result = JSON.parse_string(FileAccess.get_file_as_string(report)) if FileAccess.file_exists(report) else null
+	if result is Dictionary and result.get("ok", false):
+		status("VODKA lancé · la caisse sera chargée près du point de placement en mode Histoire.")
+	else:
+		var message := str(result.get("error", "La préparation s’est arrêtée.")) if result is Dictionary else "La préparation s’est arrêtée."
+		show_export_result("Essai Kenney indisponible", message + "\n" + str(started.path) + "/preparation.log")
 
 func property_changed(value: float, axis: int) -> void:
 	if sync_lock or doc.selection.size() != 1: return

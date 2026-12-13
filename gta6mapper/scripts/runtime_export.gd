@@ -71,6 +71,11 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 			skipped.append("%s · échelle ou inclinaison conservée dans le projet" % o.model)
 			continue
 		var model := str(o.model)
+		if catalogue.get(model, {}).get("custom", false):
+			var meta: Dictionary = catalogue[model]
+			var reason := "utilise Tester en jeu dans l’inspecteur" if model == MapperCustomProps.SAMPLE else "ressource de jeu à préparer"
+			skipped.append("%s · %s" % [meta.label, reason])
+			continue
 		var key := str(o.dec)
 		if o.type not in ["object", "vehicle"] or not key_valid(key) or not safe_token(model):
 			skipped.append("%s · modèle ou type incompatible" % model)

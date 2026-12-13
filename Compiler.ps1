@@ -22,9 +22,11 @@ Write-Host 'Import des ressources Godot...'
 if ($LASTEXITCODE -ne 0) { throw "Echec de l'import Godot ($LASTEXITCODE)." }
 
 if ($Tester) {
-    Write-Host 'Verification des placements et du format MapLoader...'
-    & $godot --headless --path $project --script res://tests/runtime_export.gd -- --test-mode --no-live
-    if ($LASTEXITCODE -ne 0) { throw "Echec des tests ($LASTEXITCODE)." }
+    foreach ($test in @('runtime_export', 'custom_prop_size')) {
+        Write-Host "Verification - $test"
+        & $godot --headless --path $project --script "res://tests/$test.gd" -- --test-mode --no-live
+        if ($LASTEXITCODE -ne 0) { throw "Echec des tests $test ($LASTEXITCODE)." }
+    }
 }
 
 Write-Host 'Export Windows x64...'
