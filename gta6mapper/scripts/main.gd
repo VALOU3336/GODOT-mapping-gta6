@@ -494,7 +494,8 @@ func import_custom_prop() -> void:
 			register_custom_props()
 			if categories.item_count < cat.groups.size() + 1: categories.add_item(CustomProps.GROUP)
 			select_catalogue_model(result.model)
-			status("Prop importé · place-le dans la vue 3D pour régler sa taille.")
+			status("Prop importé dans sa pose d’origine · animations ignorées." if result.static_pose
+				else "Prop importé · place-le dans la vue 3D pour régler sa taille.")
 		dialog.queue_free()
 	)
 	dialog.canceled.connect(dialog.queue_free)
@@ -687,12 +688,14 @@ func refresh_catalogue_icons() -> void:
 		if icon != null: catalogue.set_item_icon(i, icon)
 
 func select_catalogue_model(model: String) -> void:
-	if not cat.by_name.has(model):
-		return
-	search.text = model
-	categories.select(0)
+	var entry: Dictionary = cat.by_name.get(model, {})
+	if entry.is_empty(): return
+	var custom := bool(entry.get("custom", false))
+	search.text = "" if custom else model
+	categories.select(int(entry.group_id) + 1 if custom else 0)
 	filter.select(1)
 	page = 0
+	search_timer.stop()
 	refresh_catalogue()
 	for i in results.size():
 		if results[i].name != model:

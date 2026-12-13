@@ -4,7 +4,9 @@ Sources de **GTA6 Mapper 3.2.3**, l’éditeur Godot de mappings pour GTA VI. L�
 
 ## Props personnalisés
 
-Dans le catalogue, **Importer GLB…** ajoute un modèle statique avec géométrie et textures intégrées. Place le modèle puis sélectionne-le dans la scène. Dans **Taille du prop**, règle l’échelle uniforme de 25 à 400 %. L’inspecteur affiche ses dimensions en mètres et le projet mémorise la taille de chaque placement. Les GLB importés sont conservés dans `projects/assets/props/`. Garde ce dossier avec tes projets si tu changes d’installation.
+Dans le catalogue, **Importer GLB…** ajoute un modèle à la catégorie **Props personnalisés** et le sélectionne en laissant les précédents visibles. Les textures PNG ou JPEG liées au GLB peuvent rester à côté du fichier ou dans un de ses sous-dossiers, par exemple `Textures/colormap.png`. Le Mapper les intègre dans la copie enregistrée dans `projects/assets/props/`. Les modèles animés sans squelette sont importés dans leur pose d’origine. Garde la bibliothèque avec tes projets si tu changes d’installation.
+
+Place le modèle puis sélectionne-le dans la scène. Dans **Taille du prop**, règle l’échelle uniforme de 25 à 400 %. L’inspecteur affiche ses dimensions en mètres et le projet mémorise la taille de chaque placement.
 
 La **Caisse Kenney** incluse permet d’essayer le réglage sans importer de modèle. Le kit à transmettre à un autre joueur prépare la caisse seule ou une galerie qui réunit la caisse, le seau et le panneau directionnel. **Tester en jeu** dans l’inspecteur utilise le bac de développement local lorsqu’il est disponible. Les autres GLB importés nécessitent leur propre ressource native pour être chargés en jeu. [Guide du kit VODKA](Kit-Props-Custom-VODKA/README.md) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
 
@@ -12,7 +14,7 @@ La **Caisse Kenney** incluse permet d’essayer le réglage sans importer de mod
 
 1. Télécharge les archives **Windows x86_64 Standard** et **Export templates Standard** de Godot 4.3. [Téléchargements officiels de Godot 4.3](https://godotengine.org/download/archive/4.3-stable/)
 2. Crée les dossiers ci-dessous à la racine du dépôt. Les deux exécutables Godot viennent de l’archive Windows. Le modèle d’export vient du dossier `templates` de l’archive `.tpz`, que tu peux ouvrir comme un ZIP. [Documentation Godot sur les modèles d’export](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_projects.html#export-templates)
-3. Lance `Compiler le mappeur.bat`. Il importe les ressources, teste l’export des placements et le redimensionnement, puis génère `build/GTA6Mapper.exe` et `build/GTA6Mapper.pck`. Garde les deux fichiers ensemble dans `build`.
+3. Lance `Compiler le mappeur.bat`. Il importe les ressources, teste l’export des placements, la bibliothèque de props et le redimensionnement, puis génère `build/GTA6Mapper.exe` et `build/GTA6Mapper.pck`. Garde les deux fichiers ensemble dans `build`.
 
 ```text
 tools/godot/Godot_v4.3-stable_win64.exe
