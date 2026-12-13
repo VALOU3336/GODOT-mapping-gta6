@@ -1,0 +1,327 @@
+"""Local mapper assets. No dependencies; game files are read only."""
+import json, struct, pathlib, sys, subprocess, re, shutil, tempfile
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+CACHE=ROOT/'cache'/'mapper'
+CACHE.mkdir(parents=True,exist_ok=True)
+def read_glb(file):
+    b=pathlib.Path(file).read_bytes()
+    magic,version,size=struct.unpack_from('<III',b)
+    assert magic==0x46546c67 and version==2 and size==len(b)
+    length=struct.unpack_from('<I',b,12)[0]
+    return json.loads(b[20:20+length]),memoryview(b)[28+length:]
+def write_glb(file,j,bin):
+    raw=json.dumps(j,separators=(',',':')).encode()
+    raw+=b' '*(-len(raw)%4)
+    bin+=b'\0'*(-len(bin)%4)
+    pathlib.Path(file).write_bytes(struct.pack('<IIIII',0x46546c67,2,28+len(raw)+len(bin),len(raw),0x4e4f534a)+raw+struct.pack('<II',len(bin),0x004e4942)+bin)
+def split_map(source,out=None,cell=1024,origin=None,spatial=True):
+    out=pathlib.Path(out or CACHE/'world');out.mkdir(parents=True,exist_ok=True)
+    j,bin=read_glb(source);groups={}
+    if origin is None:
+        maps,nodes=read_world_cache()
+        origin=recover_origin(j,nodes)
+    for n in j['nodes']:
+        if 'mesh' in n:
+            for k in range(3):n['matrix'][12+k]+=origin[k]
+    if spatial:(CACHE/'spatial.json').write_text(json.dumps(dict(version=1,files=maps),separators=(',',':')))
+    for i in j['nodes'][0]['children']:
+        n=j['nodes'][i]
+        if 'mesh' not in n:continue
+        if n.get('children'):raise ValueError('Unexpected nested hierarchy')
+        m=n.get('matrix',[1,0,0,0,0,1,0,0,0,0,1,0,*n.get('translation',[0,0,0]),1])
+        lo=[float('inf')]*3;hi=[-float('inf')]*3
+        for p in j['meshes'][n['mesh']]['primitives']:
+            a=j['accessors'][p['attributes']['POSITION']]
+            for bits in range(8):
+                v=[a['max' if bits&(1<<k) else 'min'][k] for k in range(3)]
+                for k in range(3):
+                    x=m[12+k]+sum(v[t]*m[t*4+k] for t in range(3))
+                    lo[k]=min(lo[k],x);hi[k]=max(hi[k],x)
+        key=f'{int((lo[0]+hi[0])//(2*cell))}_{int((lo[1]+hi[1])//(2*cell))}'
+        g=groups.setdefault(key,dict(ids=[],min=lo[:],max=hi[:]))
+        g['ids'].append(i)
+        for k in range(3):g['min'][k]=min(g['min'][k],lo[k]);g['max'][k]=max(g['max'][k],hi[k])
+    tiles=[]
+    for key,g in groups.items():
+        d=dict(asset=dict(version='2.0',generator='Mapper spatial tiles v2'),scene=0,scenes=[dict(nodes=[0])],nodes=[dict(name='world',matrix=j['nodes'][0]['matrix'],children=[])])
+        for kind in ['meshes','accessors','bufferViews','materials','textures','images','samplers']:d[kind]=[]
+        maps={};chunks=[];offset=0
+        def take(kind,idx):
+            nonlocal offset
+            if idx is None:return None
+            mp=maps.setdefault(kind,{})
+            if idx in mp:return mp[idx]
+            num=len(d[kind]);mp[idx]=num
+            a=json.loads(json.dumps(j[kind][idx]));d[kind].append(a)
+            if kind=='bufferViews':
+                start=a.get('byteOffset',0);data=bytes(bin[start:start+a['byteLength']]);data+=b'\0'*(-len(data)%4)
+                a['buffer']=0;a['byteOffset']=offset;offset+=len(data);chunks.append(data)
+            elif kind=='accessors':
+                if 'sparse' in a:raise ValueError('Sparse accessor unsupported')
+                a['bufferView']=take('bufferViews',a['bufferView'])
+            elif kind=='images':
+                a['bufferView']=take('bufferViews',a['bufferView'])
+            elif kind=='textures':
+                a['source']=take('images',a['source'])
+                if 'sampler' in a:a['sampler']=take('samplers',a['sampler'])
+            elif kind=='materials':
+                def walk(obj):
+                    for k,v in obj.items():
+                        if k.endswith('Texture') and isinstance(v,dict) and 'index' in v:v['index']=take('textures',v['index'])
+                        elif isinstance(v,dict):walk(v)
+                walk(a)
+            elif kind=='meshes':
+                for p in a['primitives']:
+                    for k in p['attributes']:p['attributes'][k]=take('accessors',p['attributes'][k])
+                    if 'indices' in p:p['indices']=take('accessors',p['indices'])
+                    if 'material' in p:p['material']=take('materials',p['material'])
+            return num
+        for i in g['ids']:
+            n=json.loads(json.dumps(j['nodes'][i]));n['mesh']=take('meshes',n['mesh'])
+            d['nodes'][0]['children'].append(len(d['nodes']));d['nodes'].append(n)
+        d['buffers']=[dict(byteLength=offset)]
+        file=out/(key+'.glb');write_glb(file,d,b''.join(chunks))
+        tiles.append(dict(id=key,file=file.name,min=g['min'],max=g['max'],nodes=len(g['ids']),bytes=file.stat().st_size))
+    manifest=dict(version=2,source=str(source),sourceBytes=pathlib.Path(source).stat().st_size,cell=cell,origin=origin,coordinateSystem='Game XYZ Z up; origin restored; GLB root converts to Godot.',tiles=tiles)
+    (out/'manifest.json').write_text(json.dumps(manifest,indent=2))
+    print(f"World: {len(tiles)} tiles, {sum(t['nodes'] for t in tiles)} models, {sum(t['bytes'] for t in tiles)/1048576:.1f} MiB",flush=True)
+    return manifest
+def index_models():
+    models={}
+    for p in (ROOT/'mapping_app'/'previews').rglob('*.glb'):
+        if p.name=='farmap.glb':continue
+        name=re.sub(r'\.(zdr|zft)\.glb$|\.glb$','',p.name)
+        models[name]=p.as_posix()
+    (CACHE/'models.json').write_text(json.dumps(models,indent=2))
+    return models
+def vicerpf(*args):
+    exe = ROOT / 'tools/vicerpf/vicerpf-v0.3.0-windows-x64/vicerpf.exe'
+    result = subprocess.run([str(exe), *map(str, args)], capture_output=True, text=True,
+                            encoding='utf-8', errors='replace', timeout=180, creationflags=0x08000000)
+    if result.returncode:
+        raise ValueError((result.stderr or result.stdout)[-1500:])
+    return result.stdout
+
+
+def export_model(game, entry, destination):
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='drawable-', dir=destination.parent) as folder:
+        vicerpf('convert', pathlib.Path(game) / entry, '-o', folder)
+        models = sorted(pathlib.Path(folder).rglob('*.glb'))
+        if not models:
+            raise ValueError('La conversion n’a produit aucun GLB.')
+        expected = pathlib.PureWindowsPath(entry).name.lower() + '.glb'
+        model = next((path for path in models if path.name.lower() == expected), models[0])
+        temp = pathlib.Path(folder) / 'preview.tmp'
+        shutil.copyfile(model, temp)
+        temp.replace(destination)
+    return destination.as_posix()
+
+
+def find_drawables(game, pattern):
+    for line in vicerpf('find', game, pattern).splitlines():
+        entry = line.strip()
+        path = pathlib.PureWindowsPath(entry)
+        if path.suffix.lower() in ('.zdr', '.zft'):
+            yield path.stem.lower(), entry
+
+
+def prepare_model(name,game):
+    if not re.fullmatch(r'[A-Za-z0-9_+.-]+',name):raise ValueError('Invalid model name')
+    models=index_models()
+    if name in models:return models[name]
+    entry = next((entry for model, entry in find_drawables(game, '*'+name+'*') if model == name.lower()), None)
+    if entry is None:
+        raise ValueError('Aucun drawable/fragment exportable pour ce modèle.')
+    out = ROOT / 'mapping_app/previews/ondemand' / (name + '.glb')
+    result = export_model(game, entry, out)
+    index_models()
+    return result
+
+
+def catalogue_batch(job_dir):
+    job = json.loads((job_dir / 'job.json').read_text(encoding='utf-8'))
+    batch = json.loads((job_dir / 'batch.json').read_text(encoding='utf-8'))
+    cache = job_dir / 'drawables.json'
+    stop = job_dir / 'stop'
+    results = {}
+    if not cache.exists():
+        needed = {name.lower() for name, path in job['models'].items() if not path}
+        drawables = {}
+        for pattern in ('*.zdr', '*.zft'):
+            if stop.exists():
+                return results
+            for name, entry in find_drawables(job['game'], pattern):
+                if name in needed:
+                    drawables.setdefault(name, entry)
+        cache.write_text(json.dumps(drawables), encoding='utf-8')
+    else:
+        drawables = json.loads(cache.read_text(encoding='utf-8'))
+    for name in batch:
+        if stop.exists():
+            break
+        if not re.fullmatch(r'[A-Za-z0-9_+.-]+', name) or name in ('.', '..'):
+            results[name] = {'error': 'Nom de modèle invalide'}
+            continue
+        if name.lower() not in drawables:
+            results[name] = {'error': 'Aucun maillage ZDR ou ZFT trouvé dans le jeu'}
+            continue
+        try:
+            path = export_model(job['game'], drawables[name.lower()], job_dir / 'raw' / (name + '.glb'))
+            results[name] = {'path': path}
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            results[name] = {'error': str(error)}
+    return results
+
+def joaat(name):
+    h=0
+    for b in name.lower().encode():
+        h=(h+b)&0xffffffff;h=(h+(h<<10))&0xffffffff;h^=h>>6
+    h=(h+(h<<3))&0xffffffff;h^=h>>11;return (h+(h<<15))&0xffffffff
+
+def read_world_cache():
+    import os
+    files=list((pathlib.Path(os.environ['LOCALAPPDATA'])/'openrage').glob('gta6-world-*.bin'))
+    if len(files)!=1:raise ValueError('Un cache spatial openRAGE unique est requis ; ouvrir la carte dans openRAGE au préalable.')
+    b=files[0].read_bytes()
+    if b[:8]!=b'ORG6MAP2':raise ValueError('Version du cache spatial inconnue')
+    at=16
+    def u32():
+        nonlocal at
+        n=struct.unpack_from('<I',b,at)[0];at+=4;return n
+    def text():
+        nonlocal at
+        n=u32();s=b[at:at+n].decode();at+=n;return s
+    def floats(n):
+        nonlocal at
+        v=struct.unpack_from('<'+'f'*n,b,at);at+=4*n;return list(v)
+    maps=[]
+    for _ in range(u32()):maps.append(dict(path=text(),min=floats(3),max=floats(3)))
+    nodes=[]
+    for _ in range(u32()):
+        key=(u32(),u32());parent=(u32(),u32());level=u32();model=u32()
+        reach=floats(1)[0];pos=floats(3);rot=floats(4);scale=floats(2)
+        nodes.append(dict(key=key,parent=parent,level=level,model=model,reach=reach,pos=pos,rot=rot,scale=scale))
+    return maps,nodes
+
+def recover_origin(j,nodes):
+    import statistics
+    by_hash={}
+    for n in nodes:
+        if n['level']==3:by_hash.setdefault(n['model'],[]).append(n['pos'])
+    offsets=[]
+    for n in j['nodes']:
+        if 'mesh' not in n or 'matrix' not in n:continue
+        name=re.sub(r'\.(#dr|#ft)$','',n['name'])
+        poses=by_hash.get(joaat(name),[])
+        if len(poses)!=1:continue
+        offsets.append([poses[0][i]-n['matrix'][12+i] for i in range(3)])
+    if len(offsets)<10:raise ValueError('Pas assez d’ancres pour retrouver l’origine exacte.')
+    origin=[statistics.median(v[k] for v in offsets) for k in range(3)]
+    good=[v for v in offsets if max(abs(v[k]-origin[k]) for k in range(3))<0.02]
+    if len(good)<10:raise ValueError('Ancres d’origine incohérentes.')
+    origin=[statistics.median(v[k] for v in good) for k in range(3)]
+    print(f'Origin recovered from {len(good)} real placements: {origin}',flush=True)
+    return origin
+
+
+
+def recover_region_origin(j,xml,approx):
+    import xml.etree.ElementTree as ET,statistics
+    r=ET.parse(xml).getroot();by={}
+    for n in j['nodes']:
+        if 'mesh'in n:by.setdefault(re.sub(r'\.(#dr|#ft)$','',n['name']),[]).append(n)
+    offsets=[]
+    for item in r.findall('./entities/Item'):
+        name=item.findtext('archetypeName');p=item.find('position')
+        if p is None:continue
+        pos=[float(p.attrib[k])for k in ['x','y','z']]
+        for n in by.get(name,[]):
+            off=[pos[i]-n['matrix'][12+i]for i in range(3)]
+            if max(abs(off[k]-approx[k])for k in range(3))<0.7:offsets.append(off)
+    if not offsets:raise ValueError('Impossible de recaler la zone détaillée avec un placement réel.')
+    origin=[statistics.median(v[k]for v in offsets)for k in range(3)]
+    if max(max(abs(v[k]-origin[k])for k in range(3))for v in offsets)>0.02:raise ValueError('Origines détaillées incohérentes.')
+    print('HD origin',origin,'anchors',len(offsets),flush=True)
+    return origin
+
+def prepare_region(game,x,y,job=None,existing=None):
+    import hashlib
+    maps,nodes=read_world_cache()
+    candidates=[t for t in maps if 'occl'not in t['path'] and max(t['max'][k]-t['min'][k] for k in [0,1])<1200]
+    def score(t):
+        dist=sum(max(t['min'][k]-v,0,v-t['max'][k])**2 for k,v in enumerate([x,y]))
+        middle=sum(((t['min'][k]+t['max'][k])/2-v)**2 for k,v in enumerate([x,y]))
+        area=max(t['max'][0]-t['min'][0],1)*max(t['max'][1]-t['min'][1],1)
+        return dist*10000+middle+area*0.01
+    chosen=min(candidates,key=score)
+    ident=hashlib.sha256(chosen['path'].encode()).hexdigest()[:12]
+    out=CACHE/'regions'/ident;out.mkdir(parents=True,exist_ok=True)
+    if (out/'native/manifest.json').exists():return dict(ok=True,id=ident,path=out.as_posix(),cached=True)
+    exe=ROOT/'tools/openrage/openrage-v0.8.0-windows-x86_64/openrage.exe'
+    source=out/'source.glb';xml=out/'source.xml'
+    def run(args):
+        r=subprocess.run([str(exe),*map(str,args)],capture_output=True,encoding='utf-8',errors='replace',timeout=900,creationflags=0x08000000)
+        if r.returncode:raise ValueError((r.stderr+r.stdout)[-2000:])
+        return r.stdout+'\n'+r.stderr
+    if existing:
+        source=pathlib.Path(existing[0]);xml=pathlib.Path(existing[1]);log=pathlib.Path(existing[2]).read_text(encoding='utf-8-sig')
+    else:
+        run(['xml','--game',game,chosen['path'],'-o',xml])
+        log=run(['map','--game',game,chosen['path'],'-o',source])
+        (out/'export.log').write_text(log,encoding='utf-8')
+    match=re.search(r'around \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)',log)
+    if not match:raise ValueError('Origine absente du journal openRAGE')
+    j,unused=read_glb(source)
+    origin=recover_region_origin(j,xml,[float(v)for v in match.groups()])
+    del j,unused
+    manifest=bake_native(source,out/'native',origin,64)
+    descriptor=dict(id=ident,center=[x,y],path=out.as_posix(),source=chosen['path'],tile_count=len(manifest['tiles']))
+    regions_file=CACHE/'regions.json'
+    regions=json.loads(regions_file.read_text())if regions_file.exists()else[]
+    regions=[r for r in regions if r['id']!=ident]+[descriptor]
+    tmp=regions_file.with_suffix('.tmp');tmp.write_text(json.dumps(regions));tmp.replace(regions_file)
+    if not existing and source.resolve().parent==out.resolve():source.unlink(missing_ok=True)
+    return dict(ok=True,id=ident,path=out.as_posix(),tiles=len(manifest['tiles']))
+
+
+
+def bake_native(source,out,origin,cell):
+    exe=ROOT/'tools/godot/Godot_v4.3-stable_win64_console.exe'
+    args=[str(exe),'--path',str(ROOT/'gta6mapper'),'--rendering-method','gl_compatibility','--resolution','32x32','--position','-32000,-32000','--script','res://scripts/bake_world.gd','--',str(source),str(out),*map(str,origin),str(cell)]
+    r=subprocess.run(args,capture_output=True,encoding='utf-8',errors='replace',timeout=900,creationflags=0x08000000)
+    pathlib.Path(out).mkdir(parents=True,exist_ok=True)
+    (pathlib.Path(out)/'bake.log').write_text(r.stdout+'\n'+r.stderr,encoding='utf-8')
+    if r.returncode or not(pathlib.Path(out)/'manifest.json').exists():raise ValueError('Préparation native échouée : '+r.stderr[-1000:])
+    collision_args=[str(exe),'--path',str(ROOT/'gta6mapper'),'--rendering-method','gl_compatibility','--resolution','32x32','--position','-32000,-32000','--script','res://scripts/bake_collisions.gd','--',str(out)]
+    coll=subprocess.run(collision_args,capture_output=True,timeout=900,creationflags=0x08000000)
+    if coll.returncode:raise ValueError('Préparation des collisions échouée')
+    return json.loads((pathlib.Path(out)/'manifest.json').read_text())
+def prepare_world():
+    source=ROOT/'mapping_app/previews/farmap.glb'
+    j,unused=read_glb(source);maps,nodes=read_world_cache();origin=recover_origin(j,nodes)
+    del j,unused,nodes
+    (CACHE/'spatial.json').write_text(json.dumps(dict(version=1,files=maps),separators=(',',':')))
+    (CACHE/'source_origin.json').write_text(json.dumps(dict(origin=origin,sourceBytes=source.stat().st_size)))
+    bake_native(source,CACHE/'world/native',origin,512);index_models()
+
+if __name__=='__main__':
+    cmd=sys.argv[1]
+    if cmd=='world':
+        prepare_world()
+    elif cmd=='region':
+        game,x,y,job=sys.argv[2:6]
+        try:result=prepare_region(game,float(x),float(y),job)
+        except Exception as e:result=dict(ok=False,error=str(e))
+        dest=pathlib.Path(job);tmp=dest.with_suffix('.tmp');tmp.write_text(json.dumps(result),encoding='utf-8');tmp.replace(dest)
+    elif cmd=='index':print('Local models:',len(index_models()))
+    elif cmd == 'catalogue-batch':
+        job_dir = pathlib.Path(sys.argv[2])
+        result = catalogue_batch(job_dir)
+        (job_dir / 'batch-result.json').write_text(json.dumps(result), encoding='utf-8')
+    elif cmd=='model':
+        name,game,job=sys.argv[2:5]
+        try:result=dict(ok=True,model=name,path=prepare_model(name,game))
+        except Exception as e:result=dict(ok=False,model=name,error=str(e))
+        dest=pathlib.Path(job);tmp=dest.with_suffix('.tmp');tmp.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8');tmp.replace(dest)
+

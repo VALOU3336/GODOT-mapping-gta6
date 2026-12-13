@@ -1,0 +1,59 @@
+extends SceneTree
+
+var failed := 0
+
+func _initialize() -> void:
+	call_deferred("run")
+
+func check(ok: bool, message: String) -> void:
+	print(("PASS " if ok else "FAIL ") + message)
+	if not ok: failed += 1
+
+func original(doc: MapperDocument, model: String, label: String, point: Vector3) -> String:
+	var transform := Transform3D(Basis.IDENTITY, Vector3(point.x, point.z, -point.y))
+	var id := MapperWorldEdit.identity(model, transform)
+	doc.world_edits[id] = MapperWorldEdit.make_record(model, label, transform)
+	return id
+
+func run() -> void:
+	var doc := MapperDocument.new()
+	var catalogue := MapperCatalogue.new()
+	check(catalogue.load_from("res://data/catalogue_full.json") > 14000, "same catalogue as editor")
+	doc.add(catalogue.by_name["prop_barrier_windsock_01a"], [-1169.0, 214.0, 1.0])
+	doc.add_block(Vector3(2, 0.2, 2), [-1169.0, 215.0, 0.5], "Sol")
+	var palm := original(doc, "d14bcc1d", "veg_pot_areca_palm_sml_01.#ft", Vector3(-1172.756226, 214.513779, 0.937062))
+	doc.world_edits[palm].removed = true
+	var bench := original(doc, "879a362b", "Prop_Am_Bench_04a.#ft", Vector3(-1170.613770, 189.663422, 0.846532))
+	doc.world_edits[bench].replacement = "prop_barrier_windsock_01a"
+	doc.world_edits[bench].offset = [1.0, 2.0, -3.0]
+	doc.world_edits[bench].yaw = 90.0
+	var wall := original(doc, "0d7960c3", "ss_13_wall.#dr", Vector3(-1145.08, 293.55, 1.24))
+	doc.world_edits[wall].cuts = [{"transform": MapperWorldEdit.pack_transform(Transform3D.IDENTITY), "half_size": [1.0, 1.0, 1.0]}]
+	var muted := original(doc, "0d7960c3", "ss_13_wall.#dr", Vector3(-1144.0, 295.0, 1.24))
+	doc.world_edits[muted].hidden = true
+	doc.world_edits[muted].layer = "Pause"
+	doc.world_layers.Pause = false
+	var export := MapperRuntimeExport.build(doc, catalogue.by_name)
+	check(export.count == 3 and export.masks == 1 and export.swaps == 1, "exports addition, palm mask and bench replacement")
+	check(export.skipped.size() == 2, "facade cut and custom block explicitly excluded")
+	check(export.package.contains("veg_pot_areca_palm_sml_01 -1172.756226 214.513779 0.937062 0.900000"), "exact game coordinates and proven mask radius")
+	var replacement_fields := PackedStringArray()
+	for row in str(export.package).split("\n"):
+		if row.begins_with("R "): replacement_fields = row.split(" ")
+	check(replacement_fields.size() == 14 and absf(float(replacement_fields[8]) + 1169.613770) < 0.0001 
+		and absf(float(replacement_fields[9]) - 192.663422) < 0.0001 and absf(float(replacement_fields[10]) - 2.846532) < 0.0001
+		and absf(float(replacement_fields[11]) - 90.0) < 0.0001, "rotation and axes converted for replacement")
+	check(not export.package.contains("ss_13_wall") and not export.package.contains("Sol"), "unsupported and inactive operations never enter runtime package")
+	check(export.legacy.begins_with("7093332492623251408 ") and export.placements.size() == 1, "additions still exported in legacy shape")
+	var neighbour := original(MapperDocument.new(), "d14bcc1d", "veg_pot_areca_palm_sml_01.#ft", Vector3(-1172.66, 214.513779, 0.937062))
+	var nearby := {neighbour: {"id": neighbour, "base": MapperWorldEdit.make_record("d14bcc1d", "veg_pot_areca_palm_sml_01.#ft",
+		Transform3D(Basis.IDENTITY, Vector3(-1172.66, 0.937062, -214.513779)))}}
+	var ambiguous := MapperRuntimeExport.build(doc, catalogue.by_name, nearby)
+	check(ambiguous.masks == 0 and ambiguous.skipped.size() == 3, "warn before masking two indistinguishable live instances")
+	var path := MapperPaths.root() + "/diagnostics/maploader-31-fixture"
+	var saved := MapperRuntimeExport.save_package(path, export, "Test export")
+	check(saved.error == OK and saved.mirrors == OK and FileAccess.get_file_as_string(path + "/mapping.rmp") == export.package, "normal export writer creates one runtime package")
+	var cleared := MapperRuntimeExport.build(MapperDocument.new(), catalogue.by_name)
+	check(cleared.package == "MAPLOADER_WORLD 1\n" and cleared.count == 0, "valid empty export to restore the map")
+	print("RUNTIME EXPORT TESTS failures=", failed)
+	quit(0 if failed == 0 else 1)
