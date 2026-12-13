@@ -6,7 +6,7 @@ Sources de **GTA6 Mapper 3.2.3**, l’éditeur Godot de mappings pour GTA VI. L�
 
 Dans le catalogue, **Importer GLB…** ajoute un modèle statique avec géométrie et textures intégrées. Place le modèle puis sélectionne-le dans la scène. Dans **Taille du prop**, règle l’échelle uniforme de 25 à 400 %. L’inspecteur affiche ses dimensions en mètres et le projet mémorise la taille de chaque placement. Les GLB importés sont conservés dans `projects/assets/props/`. Garde ce dossier avec tes projets si tu changes d’installation.
 
-La **Caisse Kenney** incluse permet d’essayer le réglage sans importer de modèle. Le kit à transmettre à un autre joueur prépare cette caisse depuis son installation, avec ses textures, ses niveaux de détail et sa collision. **Tester en jeu** dans l’inspecteur utilise le bac de développement local lorsqu’il est disponible. Les autres GLB importés nécessitent leur propre ressource native pour être chargés en jeu. [Guide du kit VODKA](Kit-Props-Custom-VODKA/README.md) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
+La **Caisse Kenney** incluse permet d’essayer le réglage sans importer de modèle. Le kit à transmettre à un autre joueur prépare la caisse seule ou une galerie qui réunit la caisse, le seau et le panneau directionnel. **Tester en jeu** dans l’inspecteur utilise le bac de développement local lorsqu’il est disponible. Les autres GLB importés nécessitent leur propre ressource native pour être chargés en jeu. [Guide du kit VODKA](Kit-Props-Custom-VODKA/README.md) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
 
 ## 1. Compiler le mappeur sous Windows x64
 

@@ -5,6 +5,7 @@ param(
     [Parameter(Mandatory)] [string] $DossierEssai,
     [ValidateRange(25, 400)] [int] $Taille = 200,
     [string] $Projet,
+    [switch] $Galerie,
     [string] $ArchivePreparee,
     [switch] $VerificationSeule
 )
@@ -23,8 +24,8 @@ $repo = Split-Path -Parent $PSScriptRoot
 $native = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/facade-native.exe'), (Join-Path $repo 'tools/facade-native/target/release/facade-native.exe'))
 $openrage = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/openrage-cli-facade.exe'), (Join-Path $repo 'tools/facade-native/target/release/openrage-cli-facade.exe'))
 $node = (Get-Command node.exe -ErrorAction Stop).Source
-$prepare = Resolve-Premier @((Join-Path $PSScriptRoot 'prepare-kenney-lods.mjs'), (Join-Path $repo 'scripts/prepare-kenney-lods.mjs'))
 $asset = Resolve-Premier @((Join-Path $PSScriptRoot 'kenney-box.glb'), (Join-Path $repo 'gta6mapper/data/kenney-box.glb'))
+if ($Galerie -and ($Projet -or $PSBoundParameters.ContainsKey('Taille'))) { throw 'La galerie utilise les dimensions du pack Kenney. Utilise -Projet ou -Taille pour la caisse seule.' }
 
 $position = @(-1127.4, -1730.56, 3.129)
 $heading = 0.0
@@ -68,16 +69,34 @@ $build = Join-Path $out 'fabrication'
 $addon = Join-Path $out 'kenney.rpfmod'
 $placement = Join-Path $out 'mapping.rmp'
 @('MAPLOADER_WORLD 1', "A kenney_kit 7093332492623251408 $xyz $cap 0 prop_barrier_windsock_01a") | Set-Content -LiteralPath $placement -Encoding ascii
-Invoke-Outil $node @($prepare, $asset, $build, $factor, '--original-uv')
+$exportArgs = @()
+if ($Galerie) {
+    $prepare = Resolve-Premier @((Join-Path $PSScriptRoot 'prepare-kenney-bench.mjs'), (Join-Path $repo 'scripts/prepare-kenney-bench.mjs'))
+    $bucket = Resolve-Premier @((Join-Path $PSScriptRoot 'bucket.glb'))
+    $signpost = Resolve-Premier @((Join-Path $PSScriptRoot 'signpost.glb'))
+    Invoke-Outil $node @($prepare, $asset, $bucket, $signpost, $build)
+    $nearModel = 'near.glb'
+    $distantModel = 'distant.glb'
+    $atlas = 'palette.png'
+    $exportCommand = 'export-kenney-bench-trial'
+} else {
+    $prepare = Resolve-Premier @((Join-Path $PSScriptRoot 'prepare-kenney-lods.mjs'), (Join-Path $repo 'scripts/prepare-kenney-lods.mjs'))
+    Invoke-Outil $node @($prepare, $asset, $build, $factor, '--original-uv')
+    $nearModel = 'box-near.glb'
+    $distantModel = 'box-distant.glb'
+    $atlas = 'kenney-original.png'
+    $exportCommand = 'export-kenney-box-trial'
+    $exportArgs += $factor
+}
 $previous = Join-Path $build 'donor.zdr'
 Invoke-Outil $native @('extract-kenney-box-donor', $rpf, $title, $previous)
 foreach ($lod in 0..2) {
-    $model = if ($lod -eq 0) { 'box-near.glb' } else { 'box-distant.glb' }
+    $model = if ($lod -eq 0) { $nearModel } else { $distantModel }
     $next = Join-Path $build "lod$lod.zdr"
     Invoke-Outil $openrage @('model', 'replace', $previous, '--geometry', "$lod/0/0", '--from', (Join-Path $build $model), '--out', $next, '--fill-missing')
     $previous = $next
 }
-Invoke-Outil $native @('export-kenney-box-trial', $rpf, $title, $previous, $addon, $factor)
+Invoke-Outil $native (@($exportCommand, $rpf, $title, $previous, $addon) + $exportArgs)
 if ($VerificationSeule) { Write-Output "Paquet verifie : $addon"; return }
 
 $resources = Join-Path $out 'resources'
@@ -85,7 +104,7 @@ $plugins = Join-Path $out 'modules'
 $profile = Join-Path $out 'profil'
 $vicehook = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/ViceHook.dll'), (Join-Path $repo 'mods/ViceHook.dll'))
 $loader = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/MapLoader.asi'), (Join-Path $repo 'mods/MapLoader.asi'))
-foreach ($path in @($resources, $plugins, $profile)) { [void][IO.Directory]::CreateDirectory($path) }
+foreach ($path in @($resources, (Join-Path $plugins 'CustomMap'), $profile)) { [void][IO.Directory]::CreateDirectory($path) }
 Copy-Item -LiteralPath $vicehook -Destination (Join-Path $plugins 'ViceHook.dll')
 Copy-Item -LiteralPath $loader -Destination (Join-Path $plugins 'MapLoader.asi')
 
@@ -123,7 +142,7 @@ Link-Entries (Join-Path $game 'data') (Join-Path $resources 'data') @('ttdb')
 Link-Entries (Join-Path $game 'data/ttdb') (Join-Path $resources 'data/ttdb') @('maps')
 Link-Entries (Join-Path $game 'data/ttdb/maps') (Join-Path $resources 'data/ttdb/maps') @('ttdb_maps_1_7.ttpf')
 $localTexture = Join-Path $resources $relativeTtp
-Invoke-Outil $openrage @('texture', 'replace', $texture, 'hash_BF87340BA0DDC5E9', (Join-Path $build 'kenney-original.png'), '--out', $localTexture, '--resize', '--quality', 'high', '--filter', 'lanczos3', '--srgb')
+Invoke-Outil $openrage @('texture', 'replace', $texture, 'hash_BF87340BA0DDC5E9', (Join-Path $build $atlas), '--out', $localTexture, '--resize', '--quality', 'high', '--filter', 'lanczos3', '--srgb')
 
 $localRpf = Join-Path $resources 'levels.rpf'
 if ($ArchivePreparee) {

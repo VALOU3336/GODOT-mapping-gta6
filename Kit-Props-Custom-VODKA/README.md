@@ -1,6 +1,6 @@
 # Kit props personnalisés pour VODKA
 
-Ce kit prépare la **caisse Kenney** en mode Histoire. Il fonctionne avec le `vodka.exe` publié par le projet VODKA en **v0.7.0** et avec les fichiers Xbox Series **1.0.2.1** déjà installés. Il génère la géométrie, les trois niveaux de détail, la texture et la collision à partir des fichiers présents sur le PC. Le port installé et les fichiers d’origine sont ouverts en lecture. [VODKA v0.7.0](https://github.com/skuza-oss/vodka/releases/tag/v0.7.0) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
+Ce kit prépare la **caisse Kenney** seule ou avec le **seau** et le **panneau directionnel** en mode Histoire. Il fonctionne avec le `vodka.exe` publié par le projet VODKA en **v0.7.0** et avec les fichiers Xbox Series **1.0.2.1** déjà installés. Il génère la géométrie, les trois niveaux de détail, la texture et la collision à partir des fichiers présents sur le PC. Le port installé et les fichiers d’origine sont ouverts en lecture. [VODKA v0.7.0](https://github.com/skuza-oss/vodka/releases/tag/v0.7.0) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
 
 ## Prérequis
 
@@ -26,6 +26,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Lancer.ps1 -DossierEss
 
 À 200 %, la caisse de 25 cm mesure 50 cm. Le premier lancement utilise un nouveau profil d’essai. Pour copier une sauvegarde existante, ajoute une seule fois `-ProfilSource 'C:\chemin\vers\le\profil\VODKA'` à `Lancer.ps1`. Le script copie le sous-dossier `7952987A/saves` dans le profil d’essai.
 
+Pour voir les trois modèles côte à côte, utilise un nouveau `$essai` et remplace `-Taille 200` par `-Galerie`. Les modèles gardent les dimensions du pack Kenney dans ce mode.
+
 Charge le **mode Histoire**. La caisse est placée sur un trottoir à `X −1127,40 / Y −1730,56 / Z 3,129`. Si tu es ailleurs, garde la partie ouverte et exécute la commande suivante. Elle déplace le personnage près de la caisse dans la session d’essai.
 
 ```powershell
@@ -38,6 +40,6 @@ Vérifie le ruban et les faces du carton, éloigne-toi pour vérifier la silhoue
 
 Tu peux ouvrir `kenney-200-mapper.json` dans le Mapper, choisir une autre taille ou déplacer la caisse et enregistrer le projet. Fournis ensuite ce projet à `Preparer.ps1` avec `-Projet 'C:\chemin\projet.json'` à la place de `-Taille 200`. Pour cet essai, le projet doit avoir une seule caisse Kenney active. Avec `Preparer.ps1`, `-VerificationSeule` génère le paquet et contrôle le placement sans préparer la copie de 71 Gio de `levels.rpf`. Avec `Lancer.ps1`, cette option contrôle un bac déjà préparé sans démarrer VODKA. Si tu possèdes déjà une copie préparée pour le même paquet, `-ArchivePreparee 'E:\essai\resources\levels.rpf'` la vérifie et la réutilise en lecture.
 
-Le kit charge une variante de la caisse sur un emplacement de ressource déjà connu du jeu. La validation couvre cette caisse et sa boîte de collision. Les autres GLB importés dans le Mapper restent utilisables dans l’éditeur en attendant leur propre ressource native.
+Le kit charge un seul modèle de jeu déjà enregistré. La galerie réunit les trois accessoires dans cette ressource. La collision de la caisse correspond à une boîte, le seau utilise un cylindre pour son corps et le panneau utilise des boîtes pour le poteau et les flèches. Les autres GLB importés dans le Mapper restent utilisables dans l’éditeur en attendant leur propre ressource native.
 
 Pour revenir à ta partie habituelle, ferme cette session puis ouvre le lanceur VODKA normal. Le dossier d’essai contient la copie de l’archive, le magasin de textures généré, les modules et le profil d’essai. Garde-le pour rejouer ou supprime-le une fois la partie fermée après avoir récupéré les sauvegardes d’essai qui t’intéressent.

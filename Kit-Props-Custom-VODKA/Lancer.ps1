@@ -36,6 +36,7 @@ if ($VerificationSeule) { Write-Output "Fichiers, archive et executable verifies
 
 $running = Get-Process -Name 'vodka' -ErrorAction SilentlyContinue | Where-Object { !$_.HasExited }
 if ($running) { throw 'Ferme le jeu avant de lancer cet essai.' }
+[void][IO.Directory]::CreateDirectory((Join-Path $plugins 'CustomMap'))
 
 if ($ProfilSource) {
     $from = Join-Path (Resolve-Path -LiteralPath $ProfilSource).Path '7952987A/saves'
