@@ -2,31 +2,82 @@
 
 Sources de **GTA6 Mapper 3.2.3**, l’éditeur Godot de mappings pour GTA VI. L’éditeur permet de placer des props, de modifier des éléments existants et d’exporter les placements et les ouvertures compatibles vers un dossier.
 
-## Compiler pour Windows 64 bits
+## 1. Compiler le mappeur sous Windows x64
 
 1. Télécharge les archives **Windows x86_64 Standard** et **Export templates Standard** de Godot 4.3. [Téléchargements officiels de Godot 4.3](https://godotengine.org/download/archive/4.3-stable/)
-2. Décompresse `Godot_v4.3-stable_win64.exe` et `Godot_v4.3-stable_win64_console.exe` dans `tools/godot/`. Récupère `windows_release_x86_64.exe` dans le dossier `templates` de l’archive `.tpz` et place-le dans `tools/godot/templates/`. Une archive `.tpz` s’ouvre comme un ZIP. [Documentation Godot sur les modèles d’export](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_projects.html#export-templates)
-3. Lance `Compiler le mappeur.bat`. Il importe les ressources, exécute le test des placements et construit `build/GTA6Mapper.exe` et `build/GTA6Mapper.pck`.
-4. Lance `Lancer le mappeur compile.bat`. Garde les deux fichiers ensemble dans `build`.
+2. Crée les dossiers ci-dessous à la racine du dépôt. Les deux exécutables Godot viennent de l’archive Windows. Le modèle d’export vient du dossier `templates` de l’archive `.tpz`, que tu peux ouvrir comme un ZIP. [Documentation Godot sur les modèles d’export](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_projects.html#export-templates)
+3. Lance `Compiler le mappeur.bat`. Il importe les ressources, teste l’export des placements et génère `build/GTA6Mapper.exe` et `build/GTA6Mapper.pck`. Garde les deux fichiers ensemble dans `build`.
 
-Pour modifier le code, importe `gta6mapper/project.godot` dans Godot. Depuis PowerShell, tu peux aussi compiler avec la commande suivante.
+```text
+tools/godot/Godot_v4.3-stable_win64.exe
+tools/godot/Godot_v4.3-stable_win64_console.exe
+tools/godot/templates/windows_release_x86_64.exe
+```
+
+Ces trois fichiers et les sources du dépôt suffisent pour la compilation. Pour modifier le logiciel, importe `gta6mapper/project.godot` dans Godot. Depuis PowerShell, tu peux aussi compiler avec la commande suivante.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Compiler.ps1 -Tester
 ```
 
-## Utiliser le build avec la carte
+## 2. Préparer et charger la carte sur un autre PC
 
-Le build Godot et le test des placements fonctionnent sans installation du jeu. Pour charger la carte et exporter les façades, utilise le kit local avec les outils de conversion et d’export, puis configure ton installation du jeu dans **Outils → Paramètres**. Tu peux aussi copier l’EXE et le PCK dans le dossier `build` d’un espace de mapping déjà configuré pour retrouver ses outils et son cache.
+| Prérequis | Où le mettre |
+| --- | --- |
+| Installation GTA VI Xbox Series **1.0.2.1** | Dans son dossier habituel, en lecture seule. Le dossier contient `game_scarlett_master.exe`, `levels.rpf` et les autres archives du jeu. |
+| OpenRAGE **0.8.0** Windows x64 | Décompresse `openrage-v0.8.0-windows-x86_64.zip` de manière à obtenir `tools/openrage/openrage-v0.8.0-windows-x86_64/openrage.exe`. [OpenRAGE 0.8.0](https://github.com/Two-Play/openrage/releases/tag/v0.8.0) |
+| Python 3 pour Windows | Installe-le sur le PC. Vérifie `python --version` dans PowerShell ou utilise le chemin complet de `python.exe`. Le script utilise la bibliothèque standard. [Python pour Windows](https://www.python.org/downloads/windows/) |
 
-**Projet → Exporter vers un dossier…** produit `mapping.rmp`, `manifest.json` et, pour les ouvertures compatibles, `mapping.rpfmod` avec le maillage et la collision. Le chargement de ces fichiers en jeu utilise l’installation VODKA et MapLoader déjà configurée. Les archives du jeu, le cache, les mappings privés et les binaires restent locaux.
-
-## Outils natifs
-
-`tools/facade-native` contient le code Rust de l’export des ouvertures. Sa dépendance OpenRage locale se trouve dans `tools/openrage-facade-src` dans le kit. Une fois cette dépendance en place, le compilateur de façades se reconstruit avec cette commande dans un environnement Rust MSVC.
+Depuis la racine du dépôt, remplace le chemin de `$jeu` par celui de ton installation. Exécute les commandes dans l’ordre et attends la fin de chaque étape. Prévois plusieurs Gio libres pour l’index, le GLB et le cache. L’indexation initiale et la génération du fond peuvent prendre plusieurs minutes.
 
 ```powershell
-cargo +1.98.1 build --release --locked --manifest-path tools/facade-native/Cargo.toml
+$jeu = 'E:\Jeux\GTA6.Xbox.v1.0.2.1'
+$openrage = '.\tools\openrage\openrage-v0.8.0-windows-x86_64\openrage.exe'
+
+New-Item -ItemType Directory -Force '.\mapping_app\previews' | Out-Null
+& $openrage index --game $jeu
+& $openrage map --game $jeu -o '.\mapping_app\previews\farmap.glb'
+python '.\tools\mapper_assets.py' world
 ```
 
-`tools/openrage-src/crates/mapper-stream` contient le code du fournisseur de détail de ce projet. Pour recompiler ce binaire, utilise l’espace de travail OpenRage correspondant du kit local. Le build du mappeur Godot se lance indépendamment de ces compilations Rust.
+OpenRAGE indexe ton installation et exporte le fond de carte `mapping_app/previews/farmap.glb`. Il conserve son index et le cache spatial `gta6-world-*.bin` dans `%LOCALAPPDATA%\openrage`. Le script Python découpe ce fond en secteurs et prépare leurs collisions sous `cache/mapper/world/native/`.
+
+Quand `cache/mapper/world/native/manifest.json` existe, ouvre `Lancer le mappeur compile.bat`. Dans **Outils → Paramètres**, renseigne le dossier exact du jeu et `python` ou le chemin complet de `python.exe`. Le compteur **Carte** sous la vue 3D indique les secteurs chargés. Pour préparer un quartier plus précis, cadre-le et clique sur **Détail ici**.
+
+Si le script signale qu’il a besoin d’un cache spatial unique, vérifie que `%LOCALAPPDATA%\openrage` contient le `gta6-world-*.bin` produit pour ce jeu. Si tu as plusieurs fichiers de ce type, déplace les autres hors de ce dossier le temps de préparer la carte. Si tu déplaces le dossier du mappeur, régénère ses secteurs depuis le nouveau chemin.
+
+En cas d’erreur Vulkan au démarrage, lance `& '.\Lancer le mappeur compile.bat' --compatibilite` depuis PowerShell pour utiliser OpenGL.
+
+## 3. Ajouter les outils pour les fonctions avancées
+
+| Fonction | Dépendance et chemin dans le dépôt |
+| --- | --- |
+| Détail automatique autour de la caméra | Copie `tools/mapper-stream-6.exe` depuis le kit de compilation ou une installation du mappeur déjà fonctionnelle. Active ensuite **Charger automatiquement les détails autour de la caméra** dans **Outils → Paramètres**. |
+| Prévisualiser les props et préparer le catalogue 3D | Décompresse l’archive Windows x64 de ViceRPF **0.3.0** dans `tools/vicerpf/vicerpf-v0.3.0-windows-x64/`. Garde `vicerpf.exe` et `vicerpf_mods.dll` dans ce dossier. [ViceRPF 0.3.0](https://github.com/0x000NULL/vicerpf/releases/tag/v0.3.0) |
+| Préparer les calques de référence SixNG | Place `sixng.exe` de l’archive Windows x64 **0.49.0** dans `tools/sixng/`. Ouvre **Outils → SixNG : préparer une zone…**. [SixNG 0.49.0](https://github.com/holdmysocks/SixNG/releases/tag/v0.49.0) |
+| Exporter les ouvertures de façade | Place `facade-native.exe` du kit dans `tools/facade-native/target/release/` ou recompile-le avec les étapes ci-dessous. |
+
+Pour améliorer la recherche de props par nom sur une installation neuve, construis une fois l’index ViceRPF avec le même chemin `$jeu`. Ses données sont enregistrées dans `%LOCALAPPDATA%\vicerpf`.
+
+```powershell
+& '.\tools\vicerpf\vicerpf-v0.3.0-windows-x64\vicerpf.exe' names build $jeu
+```
+
+**Projet → Exporter vers un dossier…** produit `mapping.rmp`, `manifest.json` et, pour les ouvertures compatibles, `mapping.rpfmod` avec le maillage et la collision. VODKA, ViceHook et MapLoader servent ensuite à tester ces paquets en jeu.
+
+## Recompiler les outils Rust à partir du kit
+
+Installe Rust avec Rustup, les outils C++ pour le bureau de Visual Studio avec MSVC x64 et un SDK Windows. Cargo peut télécharger ses dépendances au premier build. [Rustup](https://rustup.rs/) · [Prérequis MSVC](https://rust-lang.github.io/rustup/installation/windows-msvc.html)
+
+Le dépôt contient les sources propres au mappeur. Pour recompiler les deux outils natifs, récupère les espaces de travail OpenRAGE correspondants auprès du mainteneur du kit, dans `tools/openrage-facade-src/` et `tools/openrage-src/`. Ils contiennent les révisions et adaptations utilisées ici. Les binaires déjà compilés du kit permettent d’activer ces fonctions directement.
+
+```powershell
+rustup toolchain install 1.98.1-x86_64-pc-windows-msvc
+cargo +1.98.1 build --release --locked --manifest-path tools/facade-native/Cargo.toml
+
+rustup toolchain install 1.100.1-x86_64-pc-windows-msvc
+cargo +1.100.1 build --release --locked --manifest-path tools/openrage-src/crates/mapper-stream/Cargo.toml
+Copy-Item tools/openrage-src/target/release/mapper-stream.exe tools/mapper-stream-6.exe
+```
+
+`facade-native.exe` est produit directement dans `tools/facade-native/target/release/`. Si tu as déjà une installation du mappeur configurée, tu peux y copier le nouvel EXE et le PCK dans son dossier `build` pour retrouver ses outils et son cache.
