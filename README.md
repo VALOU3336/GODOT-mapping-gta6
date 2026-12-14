@@ -2,6 +2,24 @@
 
 Sources de **GTA6 Mapper 3.2.3**, l’éditeur Godot de mappings pour GTA VI. L’éditeur permet de placer des props, de modifier des éléments existants et d’exporter les placements et les ouvertures compatibles vers un dossier.
 
+## Exporter ou jouer sur un nouveau PC
+
+- **Tu crées le mapping** · Dans le Mapper, utilise **Projet → Exporter vers un dossier…** et partage le dossier `Mon mapping - Export` entier. [Guide d’export](docs/26_GUIDE_EXPORT_VODKA.md#sur-le-pc-qui-crée-le-mapping)
+- **Tu as reçu un mapping** · Utilise ton VODKA d’origine, les fichiers de ton jeu et le kit complet. Le guide indique comment choisir leurs chemins sur ton PC et lancer la carte avec le `.bat` de l’export. [Premier lancement sur un nouveau PC](docs/26_GUIDE_EXPORT_VODKA.md#sur-un-nouveau-pc)
+
+[Guide PDF à partager](docs/guide-export-vodka.pdf).
+
+## Où trouver les fichiers
+
+| Emplacement | Contenu |
+| --- | --- |
+| [`docs/`](docs/) | Le guide d’export et de premier lancement, avec les captures. |
+| [`Kit-Props-Custom-VODKA/`](Kit-Props-Custom-VODKA/) | Les scripts de préparation et de lancement. Le dossier `bin/` vient du kit complet partagé par le mainteneur. |
+| [`gta6mapper/`](gta6mapper/) | Le projet Godot. Ouvre `project.godot` pour modifier l’éditeur. |
+| [`scripts/`](scripts/) et [`tools/facade-native/`](tools/facade-native/) | Le lanceur que le Mapper ajoute à l’export et les sources de l’outil qui prépare les ressources. |
+| `build/` | L’exécutable du Mapper et son fichier `.pck` après compilation. `build/Prop-Mapping-Runtime/` reçoit les ressources préparées pour le jeu. |
+| `projects/` et le dossier d’export que tu choisis | `projects/` conserve les projets modifiables et leurs props. Le dossier `Mon mapping - Export` est le paquet à partager. |
+
 ## Props personnalisés
 
 Dans le catalogue, **Importer GLB…** ajoute un modèle à la catégorie **Props personnalisés** et le sélectionne en laissant les précédents visibles. Les textures PNG ou JPEG liées au GLB peuvent rester à côté du fichier ou dans un de ses sous-dossiers, par exemple `Textures/colormap.png`. Le Mapper les intègre dans la copie enregistrée dans `projects/assets/props/`. Les modèles animés sans squelette sont importés dans leur pose d’origine. Garde la bibliothèque avec tes projets si tu changes d’installation.
@@ -10,9 +28,9 @@ Place le modèle puis sélectionne-le dans la scène. Dans **Taille du prop**, r
 
 La **Caisse Kenney** incluse permet d’essayer le réglage sans importer de modèle. **Tester en jeu** dans l’inspecteur utilise le bac de développement local lorsqu’il est disponible. Le kit permet aussi de préparer une galerie avec la caisse, le seau et le panneau directionnel. [Guide du kit VODKA](Kit-Props-Custom-VODKA/README.md) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
 
-**Exporter jeu** crée un dossier contenant les placements du jeu (`mapping.rmp`), le lot personnalisé avec ses collisions (`props.rpfmod`), sa texture diffuse et le manifeste. Le lot comprend des props statiques opaques qui partagent la même texture diffuse et se trouvent à moins de 30 m du premier placement. Les collisions utilisent des volumes simplifiés. Le budget des ressources peut réduire le détail des maillages. Le Mapper signale les lots incompatibles avant de publier le dossier. Les ouvertures de façade s’exportent séparément.
+**Exporter jeu** regroupe les placements, les props et les ouvertures de façade compatibles. Le dossier contient les placements (`mapping.rmp`), les blocs de rendu et de collision (`mapping.rpfmod` avec les façades ou `props.rpfmod` pour les props seuls) et la texture diffuse nécessaire. Le lot de props accepte des modèles statiques opaques qui partagent cette texture et se trouvent à moins de 30 m du premier placement. Les collisions utilisent des volumes simplifiés et le budget des ressources peut réduire le détail des maillages.
 
-Clique sur **Lancer avec VODKA** après l’export. Le kit utilise le `vodka.exe` d’origine de VODKA 0.7.0 et les fichiers Xbox Series 1.0.2.1. Le premier lancement prépare les ressources dans un dossier séparé et demande environ 75 Gio libres. Le dossier exporté contient aussi **Jouer avec ce mapping.bat** pour rejouer. [Lancer un dossier exporté sur un autre PC](Kit-Props-Custom-VODKA/README.md#lancer-un-mapping-exporté).
+Clique sur **Lancer avec VODKA** après l’export. Le lanceur sélectionne le `vodka.exe` d’origine et vérifie son empreinte et la build Xbox Series 1.0.2.1. Les placements seuls utilisent les archives installées. Les props et les façades utilisent une copie privée de `levels.rpf` dont les tables signées sont vérifiées. Prévois environ 75 Gio au premier lancement d’un paquet de ressources. [Lancer un dossier exporté sur un autre PC](Kit-Props-Custom-VODKA/README.md#lancer-un-mapping-exporté).
 
 ## 1. Compiler le mappeur sous Windows x64
 
@@ -32,7 +50,9 @@ Ces trois fichiers et les sources du dépôt suffisent pour la compilation. Pour
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Compiler.ps1 -Tester
 ```
 
-## 2. Préparer et charger la carte sur un autre PC
+## 2. Préparer la vue 3D de l’éditeur
+
+Cette section sert à afficher la carte dans GTA6 Mapper pour éditer un projet. Pour jouer à un paquet déjà reçu, suis le [guide du nouveau PC](docs/26_GUIDE_EXPORT_VODKA.md#sur-un-nouveau-pc).
 
 | Prérequis | Où le mettre |
 | --- | --- |
@@ -68,7 +88,7 @@ En cas d’erreur Vulkan au démarrage, lance `& '.\Lancer le mappeur compile.ba
 | Prévisualiser les props et préparer le catalogue 3D | Décompresse l’archive Windows x64 de ViceRPF **0.3.0** dans `tools/vicerpf/vicerpf-v0.3.0-windows-x64/`. Garde `vicerpf.exe` et `vicerpf_mods.dll` dans ce dossier. [ViceRPF 0.3.0](https://github.com/0x000NULL/vicerpf/releases/tag/v0.3.0) |
 | Préparer les calques de référence SixNG | Place `sixng.exe` de l’archive Windows x64 **0.49.0** dans `tools/sixng/`. Ouvre **Outils → SixNG : préparer une zone…**. [SixNG 0.49.0](https://github.com/holdmysocks/SixNG/releases/tag/v0.49.0) |
 | Exporter les ouvertures de façade | Place `facade-native.exe` du kit dans `tools/facade-native/target/release/` ou recompile-le avec les étapes ci-dessous. |
-| Exporter les props personnalisés | Place une version de `facade-native.exe` compilée avec `export-prop-bundle` et le `openrage-cli-facade.exe` du kit dans `tools/facade-native/target/release/`. Garde Godot 4.3 console dans `tools/godot/`. Pour jouer, ajoute les composants du kit VODKA. |
+| Exporter les props personnalisés | Compile `facade-native.exe` avec `export-prop-bundle` et `merge-resource-overlays` puis place le `openrage-cli-facade.exe` du kit dans `tools/facade-native/target/release/`. Garde Godot 4.3 console dans `tools/godot/`. Pour jouer, ajoute les composants du kit VODKA. |
 
 Pour améliorer la recherche de props par nom sur une installation neuve, construis une fois l’index ViceRPF avec le même chemin `$jeu`. Ses données sont enregistrées dans `%LOCALAPPDATA%\vicerpf`.
 

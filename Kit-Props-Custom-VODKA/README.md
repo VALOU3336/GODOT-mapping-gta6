@@ -1,11 +1,13 @@
 # Kit props personnalisés pour VODKA
 
-Ce kit prépare la **caisse Kenney** seule ou avec le **seau** et le **panneau directionnel** en mode Histoire. Il fonctionne avec le `vodka.exe` publié par le projet VODKA en **v0.7.0** et avec les fichiers Xbox Series **1.0.2.1** déjà installés. Il génère la géométrie, les trois niveaux de détail, la texture et la collision à partir des fichiers présents sur le PC. Le port installé et les fichiers d’origine sont ouverts en lecture. [VODKA v0.7.0](https://github.com/skuza-oss/vodka/releases/tag/v0.7.0) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
+Tu as reçu un dossier `Mon mapping - Export` ? Suis le [guide du nouveau PC](../docs/26_GUIDE_EXPORT_VODKA.md#sur-un-nouveau-pc). Les commandes Kenney ci-dessous servent à essayer les modèles d’exemple.
+
+Ce kit prépare la **caisse Kenney** seule ou avec le **seau** et le **panneau directionnel** en mode Histoire. Il accepte les copies d’origine de VODKA identifiées par leur empreinte dans `Commun.ps1` et les fichiers Xbox Series **1.0.2.1** déjà installés. Il génère la géométrie, les trois niveaux de détail, la texture et la collision à partir des fichiers présents sur le PC. Le port installé et les fichiers d’origine sont ouverts en lecture. [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
 
 ## Prérequis
 
 - Windows x64 et Node.js accessible avec `node --version`. [Télécharger Node.js](https://nodejs.org/download/).
-- Un VODKA 0.7.0 qui a déjà lancé le jeu sur ce PC. Garde son installation complète. Le kit vérifie le SHA-256 de son exécutable.
+- Un VODKA d’origine qui a déjà lancé le jeu sur ce PC. Garde son installation complète. Le kit vérifie le SHA-256 de son exécutable. [Version officielle 0.7.0](https://github.com/skuza-oss/vodka/releases/tag/v0.7.0).
 - Environ **75 Gio libres** dans un dossier de préparation séparé du jeu et de VODKA. Windows doit autoriser la création de liens symboliques. En cas de refus, utilise le mode développeur de Windows ou un terminal autorisé, puis relance avec un nouveau dossier de sortie. [Liens symboliques sous Windows](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createsymboliclinkw).
 - L’archive à transmettre inclut les outils dans `bin/`. Pour la version source de GitHub, récupère ce dossier depuis le kit partagé par le mainteneur. Il doit contenir `facade-native.exe`, `openrage-cli-facade.exe`, `MapLoader.asi` et `ViceHook.dll`. [ViceHook 0.6.0](https://github.com/0x000NULL/vicehook/releases/tag/v0.6.0).
 
@@ -46,12 +48,4 @@ Pour revenir à ta partie habituelle, ferme cette session puis ouvre le lanceur 
 
 ## Lancer un mapping exporté
 
-Depuis un dossier exporté, utilise **Jouer avec ce mapping.bat**. Si tu as déplacé le dossier ou si VODKA est installé ailleurs, ouvre PowerShell dans le dossier du mapping et indique les trois chemins de ton PC.
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\Lancer le mapping.ps1' `
-  -DossierMapper 'D:\GTA6Mapper' -DossierJeu 'E:\Jeux\GTA6.Xbox.v1.0.2.1' `
-  -Vodka 'D:\VODKA\vodka.exe'
-```
-
-Le dossier GTA6 Mapper doit contenir le kit VODKA. Le lanceur vérifie les empreintes des ressources et prépare une copie locale pour le mode Histoire. Les placements du jeu et les props personnalisés sont activés ensemble. Node.js est utilisé pour les essais Kenney préparés à partir des sources, tandis que le mapping exporté contient déjà ses ressources.
+Le raccourci **Jouer avec ce mapping.bat** se trouve dans le dossier exporté. Il appelle les scripts `Preparer.ps1` et `Lancer.ps1` du kit. Le `bin/` du kit complet contient `ViceHook.dll` et `MapLoader.asi`, ainsi que les outils de préparation `facade-native.exe` et `openrage-cli-facade.exe` pour les paquets avec ressources. [Commande et exemples de chemins](../docs/26_GUIDE_EXPORT_VODKA.md#sur-un-nouveau-pc).
