@@ -10,6 +10,7 @@ mod mapper_export;
 mod native_facade;
 mod placement_cache;
 mod prop_trial;
+mod prop_model;
 mod resource_pack;
 mod overlay_format;
 mod survey;
@@ -543,6 +544,8 @@ fn run(args: &[String]) -> Result<()> {
         ),
         (Some("export-ds17-addon"), 4) => ds17_export::export(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3])),
         (Some("verify-ds17-addon"), 4) => ds17_export::verify(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3])),
+        (Some("extract-prop-donor"), 6) => prop_model::extract(Path::new(&args[1]), Path::new(&args[2]), &args[3], &args[4], Path::new(&args[5])),
+        (Some("pack-prop-donor"), 8) => prop_model::pack(Path::new(&args[1]), Path::new(&args[2]), &args[3], &args[4], Path::new(&args[5]), Path::new(&args[6]), Path::new(&args[7])),
         (Some("survey-facades"), 5) => survey::run(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4])),
         (Some("probe-bounds"), 8) => probe_bounds(Path::new(&args[1]), point(&args[2..5])?, point(&args[5..8])?),
         (Some("probe-drawable"), 9) => probe_drawable(Path::new(&args[1]), args[2].parse()?, point(&args[3..6])?, point(&args[6..9])?),

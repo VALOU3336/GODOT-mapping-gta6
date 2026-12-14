@@ -1,6 +1,6 @@
 # Exporter et jouer avec un mapping
 
-**GTA6 Mapper · VODKA d’origine · Mode Histoire**
+**GTA6 Mapper 3.2.4 · VODKA d’origine · Mode Histoire**
 
 ## Sur le PC qui crée le mapping
 
@@ -10,6 +10,14 @@
 
 ![Dans le menu Projet, sélectionne Exporter vers un dossier…](images/guide-export-vodka/menu-export.png)
 ![Fenêtre de confirmation de l’export](images/guide-export-vodka/confirmation-export.png)
+
+### Régler un prop personnalisé
+
+1. Dans le catalogue, clique sur **Importer GLB…**, puis place le prop dans la scène.
+2. Sélectionne ce placement. L’inspecteur affiche son échelle et ses dimensions. **Collision en jeu** est cochée par défaut. Décoche-la pour laisser traverser un élément décoratif.
+3. Coche **Destructible en jeu** pour autoriser les dégâts. Quand la santé du prop tombe à zéro, le chargeur le retire avec sa collision jusqu’au redémarrage de la session. Enregistre le projet pour conserver les réglages.
+
+L’export réutilise le même modèle pour tous les placements à la même taille. Cette version prend en charge trois variantes de modèle ou de taille avec une texture diffuse commune. Le chargeur recrée les placements et leurs réglages au retour dans le secteur. La distance d’affichage demandée est de 145 m. La visibilité réelle dépend du décor et de la distance.
 
 ### Le dossier à transmettre
 
@@ -26,7 +34,7 @@
 
 - **VODKA** · Garde ton installation d’origine à son emplacement habituel. Utilise une version acceptée par le kit, par exemple la version officielle **0.7.0**. Teste le mode Histoire une fois, puis ferme le jeu. Repère le fichier `vodka.exe`.
 - **Jeu** · Repère le dossier de ton jeu **Xbox Series 1.0.2.1** qui contient `game_scarlett_master.exe` et `levels.rpf`.
-- **Kit** · Place le dossier `Kit-Props-Custom-VODKA` complet dans un dossier de ton choix, par exemple `D:\GTA6Mapper`. Vérifie que le kit contient son dossier `bin`. Si tu as téléchargé uniquement les sources du dépôt, demande le dossier `bin` du kit à la personne qui t’a donné le mapping. Le kit suffit pour jouer à un mapping déjà exporté.
+- **Kit** · Place le dossier `Kit-Props-Custom-VODKA` complet dans un dossier de ton choix, par exemple `D:\GTA6Mapper`. Vérifie que le kit contient son dossier `bin`. Si tu as téléchargé uniquement les sources du dépôt, demande le dossier `bin` du kit à la personne qui t’a donné le mapping. Le kit suffit pour jouer à un mapping déjà exporté. Pour les props configurables de la version 3.2.4, utilise le kit avec **MapLoader 7** dans le dossier **bin**.
 
 ### 2. Lance le mapping reçu
 

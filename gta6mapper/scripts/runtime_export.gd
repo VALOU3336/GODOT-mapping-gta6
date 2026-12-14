@@ -75,7 +75,9 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 			if o.has("visual_basis") or not EDIT.numbers(o.pos, 3, 20000.0) or not EDIT.numeric(o.rot) or not MapperDocument.valid_size_factor(MapperDocument.size_factor(o)):
 				prop_errors.append("%s · position, inclinaison ou taille non exportable" % meta.label)
 			else:
-				props.append({"model": model, "label": meta.label, "position": o.pos, "heading": fposmod(float(o.rot), 360.0), "scale": MapperDocument.size_factor(o)})
+				props.append({"id": o.id, "model": model, "label": meta.label, "position": o.pos,
+					"heading": fposmod(float(o.rot), 360.0), "scale": MapperDocument.size_factor(o),
+					"collision": o.get("prop_collision", true), "damageable": o.get("prop_damageable", false)})
 			continue
 		if o.has("visual_basis"):
 			skipped.append("%s · échelle ou inclinaison conservée dans le projet" % o.model)

@@ -1,6 +1,6 @@
 # GODOT-mapping-gta6
 
-Sources de **GTA6 Mapper 3.2.3**, l’éditeur Godot de mappings pour GTA VI. L’éditeur permet de placer des props, de modifier des éléments existants et d’exporter les placements et les ouvertures compatibles vers un dossier.
+Sources de **GTA6 Mapper 3.2.4**, l’éditeur Godot de mappings pour GTA VI. L’éditeur permet de placer des props, de modifier des éléments existants et d’exporter les placements et les ouvertures compatibles vers un dossier.
 
 ## Exporter ou jouer sur un nouveau PC
 
@@ -24,11 +24,13 @@ Sources de **GTA6 Mapper 3.2.3**, l’éditeur Godot de mappings pour GTA VI. L�
 
 Dans le catalogue, **Importer GLB…** ajoute un modèle à la catégorie **Props personnalisés** et le sélectionne en laissant les précédents visibles. Les textures PNG ou JPEG liées au GLB peuvent rester à côté du fichier ou dans un de ses sous-dossiers, par exemple `Textures/colormap.png`. Le Mapper les intègre dans la copie enregistrée dans `projects/assets/props/`. Les modèles animés sans squelette sont importés dans leur pose d’origine. Garde la bibliothèque avec tes projets si tu changes d’installation.
 
-Place le modèle puis sélectionne-le dans la scène. Dans **Taille du prop**, règle l’échelle uniforme de 25 à 400 %. L’inspecteur affiche ses dimensions en mètres et le projet mémorise la taille de chaque placement.
+Place le modèle puis sélectionne-le dans la scène. Dans **Taille du prop**, règle l’échelle uniforme de 25 à 400 %. L’inspecteur affiche les dimensions en mètres. Utilise **Collision en jeu** et **Destructible en jeu** pour régler chaque placement. Le projet enregistre ces choix.
 
 La **Caisse Kenney** incluse permet d’essayer le réglage sans importer de modèle. **Tester en jeu** dans l’inspecteur utilise le bac de développement local lorsqu’il est disponible. Le kit permet aussi de préparer une galerie avec la caisse, le seau et le panneau directionnel. [Guide du kit VODKA](Kit-Props-Custom-VODKA/README.md) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
 
-**Exporter jeu** regroupe les placements, les props et les ouvertures de façade compatibles. Le dossier contient les placements (`mapping.rmp`), les blocs de rendu et de collision (`mapping.rpfmod` avec les façades ou `props.rpfmod` pour les props seuls) et la texture diffuse nécessaire. Le lot de props accepte des modèles statiques opaques qui partagent cette texture et se trouvent à moins de 30 m du premier placement. Les collisions utilisent des volumes simplifiés et le budget des ressources peut réduire le détail des maillages.
+**Exporter vers un dossier…** produit les placements, les données de rendu et de collision, ainsi que l’atlas nécessaire. L’export configurable réutilise une ressource par modèle et par taille. Ce profil accepte trois variantes de modèle ou de taille avec un atlas diffuse commun. Les placements peuvent être répartis sur plusieurs secteurs. L’export groupé reste disponible pour les projets compatibles qui utilisent les réglages par défaut. [Guide des props et de l’export](docs/26_GUIDE_EXPORT_VODKA.md).
+
+Sources de [MapLoader 7 et instructions de compilation](tools/maploader/).
 
 Clique sur **Lancer avec VODKA** après l’export. Le lanceur sélectionne le `vodka.exe` d’origine et vérifie son empreinte et la build Xbox Series 1.0.2.1. Les placements seuls utilisent les archives installées. Les props et les façades utilisent une copie privée de `levels.rpf` dont les tables signées sont vérifiées. Prévois environ 75 Gio au premier lancement d’un paquet de ressources. [Lancer un dossier exporté sur un autre PC](Kit-Props-Custom-VODKA/README.md#lancer-un-mapping-exporté).
 

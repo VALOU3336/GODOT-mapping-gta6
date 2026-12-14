@@ -48,4 +48,6 @@ Pour revenir à ta partie habituelle, ferme cette session puis ouvre le lanceur 
 
 ## Lancer un mapping exporté
 
+Pour les exports configurables du Mapper 3.2.4, utilise le kit complet avec **MapLoader 7** dans **bin**. Le réglage de collision et la destructibilité suivent chaque placement lors du rechargement du secteur.
+
 Le raccourci **Jouer avec ce mapping.bat** se trouve dans le dossier exporté. Il appelle les scripts `Preparer.ps1` et `Lancer.ps1` du kit. Le `bin/` du kit complet contient `ViceHook.dll` et `MapLoader.asi`, ainsi que les outils de préparation `facade-native.exe` et `openrage-cli-facade.exe` pour les paquets avec ressources. [Commande et exemples de chemins](../docs/26_GUIDE_EXPORT_VODKA.md#sur-un-nouveau-pc).

@@ -3,7 +3,7 @@ config_version=5
 [application]
 
 config/name="GTA6 Mapper"
-config/version="3.2.3"
+config/version="3.2.4"
 config/description="Editeur de mapping GTA VI (Xbox Series 1.0.2.1) — ne modifie jamais le jeu."
 run/main_scene="res://main.tscn"
 

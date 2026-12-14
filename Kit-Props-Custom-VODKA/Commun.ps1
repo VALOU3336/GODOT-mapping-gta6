@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 if (!(Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
     Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 }
@@ -55,7 +55,9 @@ function Lire-PaquetMapping([string] $Dossier) {
     $entries = @{}
     foreach ($entry in $manifest.files) {
         $name = [string]$entry.name
-        if (!$formats.ContainsKey($name) -or $entries.ContainsKey($name) -or $entry.format -cne $formats[$name][0] -or
+        $formatIsValid = $formats.ContainsKey($name) -and (
+            $entry.format -ceq $formats[$name][0] -or ($name -ceq 'mapping.rmp' -and $entry.format -ceq 'MAPLOADER_WORLD 2'))
+        if (!$formatIsValid -or $entries.ContainsKey($name) -or
             ($entry.size -isnot [int] -and $entry.size -isnot [long]) -or $entry.size -le 0 -or $entry.size -gt $formats[$name][1] -or
             $entry.sha256 -notmatch '^[0-9a-f]{64}$') { throw "Entree de mapping invalide - $name" }
         $entries[$name] = $entry

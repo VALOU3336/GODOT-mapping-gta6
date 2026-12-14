@@ -56,6 +56,8 @@ var property_title: Label
 var duplicate_prop_button: Button
 var fields: Array = []
 var size_panel: VBoxContainer
+var prop_collision_check: CheckBox
+var prop_damageable_check: CheckBox
 var size_input: SpinBox
 var size_reset: Button
 var size_dimensions: Label
@@ -470,6 +472,16 @@ func build_size_controls() -> void:
 	size_input.value_changed.connect(change_prop_size)
 	size_reset = button("Réinitialiser", controls, func(): change_prop_size(100), "Rétablit la taille du modèle d’origine")
 	size_dimensions = label("", size_panel, true)
+	prop_collision_check = CheckBox.new()
+	prop_collision_check.text = "Collision en jeu"
+	prop_collision_check.tooltip_text = "Désactive la collision pour un objet purement décoratif."
+	prop_collision_check.toggled.connect(change_prop_game_flag.bind("prop_collision", true))
+	size_panel.add_child(prop_collision_check)
+	prop_damageable_check = CheckBox.new()
+	prop_damageable_check.text = "Destructible en jeu"
+	prop_damageable_check.tooltip_text = "Quand sa santé tombe à zéro, le prop disparaît pour le reste de la session."
+	prop_damageable_check.toggled.connect(change_prop_game_flag.bind("prop_damageable", false))
+	size_panel.add_child(prop_damageable_check)
 	size_trial = button("Tester en jeu", size_panel, start_prop_trial, "Prépare le maillage et la collision de la caisse puis lance le port VODKA installé")
 	size_panel.hide()
 
@@ -945,6 +957,10 @@ func refresh_prop_size(item: Dictionary) -> void:
 	size_input.set_value_no_signal(factor * 100.0)
 	size_input.editable = not item.locked
 	size_reset.disabled = item.locked or is_equal_approx(factor, 1.0)
+	prop_collision_check.set_pressed_no_signal(item.get("prop_collision", true))
+	prop_damageable_check.set_pressed_no_signal(item.get("prop_damageable", false))
+	prop_collision_check.disabled = item.locked
+	prop_damageable_check.disabled = item.locked
 	var size: Vector3 = object_bounds(item).size * factor
 	size_dimensions.text = "%.2f × %.2f × %.2f m  ·  L × P × H" % [size.x, size.z, size.y] if assets.bounds.has(item.model) else "Mesure du modèle en cours…"
 	size_trial.visible = item.model == CustomProps.SAMPLE
@@ -961,6 +977,15 @@ func change_prop_size(percent: float) -> void:
 	doc.checkpoint()
 	if is_equal_approx(factor, 1.0): item.erase("size_factor")
 	else: item.size_factor = factor
+	refresh_objects()
+
+func change_prop_game_flag(enabled: bool, key: String, default: bool) -> void:
+	if sync_lock or doc.selection.size() != 1: return
+	var item := doc.get_object(str(doc.selection[0]))
+	if not item.get("custom", false) or item.locked or item.get(key, default) == enabled: return
+	doc.checkpoint()
+	if enabled == default: item.erase(key)
+	else: item[key] = enabled
 	refresh_objects()
 
 func start_prop_trial() -> void:

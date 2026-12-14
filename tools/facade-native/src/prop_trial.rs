@@ -206,6 +206,12 @@ pub(super) fn export_bench(source: &Path, exe: &Path, converted: &Path, out: &Pa
 }
 
 pub(super) fn export_prop_bundle(source: &Path, exe: &Path, converted: &Path, volumes: &Path, out: &Path) -> Result<()> {
+    let mut sections = read(&fs::read(converted)?)?;
+    apply_collision_rows(&mut sections, volumes)?;
+    export_group(source, exe, sections, out)
+}
+
+pub(super) fn apply_collision_rows(sections: &mut Rpf9Sections, volumes: &Path) -> Result<()> {
     if fs::metadata(volumes)?.len() > 4096 {
         return Err("Fichier de collisions trop grand".into());
     }
@@ -217,7 +223,7 @@ pub(super) fn export_prop_bundle(source: &Path, exe: &Path, converted: &Path, vo
         }
         Ok(([*x, *y, *z], [*end_x, *end_y, *end_z]))
     }).collect::<Result<Vec<_>>>()?;
-    let mut sections = read(&fs::read(converted)?)?;
+
     let holder = BoundHolder::Drawable;
     let original = holder.read(&sections)?;
     let boxes = original.children.iter().filter(|child| matches!(child.bound, Some(Ok(ChildBound::Box { .. })))).count();
@@ -228,7 +234,7 @@ pub(super) fn export_prop_bundle(source: &Path, exe: &Path, converted: &Path, vo
     for (index, child) in original.children.iter().enumerate().rev() {
         let is_box = matches!(child.bound, Some(Ok(ChildBound::Box { .. })));
         if !is_box || remaining > rows.len() {
-            reshape_bound_body(&mut sections, holder, &BoundReshape::DeleteChild { child: index })?;
+            reshape_bound_body(sections, holder, &BoundReshape::DeleteChild { child: index })?;
             if is_box { remaining -= 1; }
         }
     }
@@ -243,7 +249,7 @@ pub(super) fn export_prop_bundle(source: &Path, exe: &Path, converted: &Path, vo
         return Err("Les volumes du lot diffèrent après relecture".into());
     }
     println!("{} volumes de collision relus", rows.len());
-    export_group(source, exe, sections, out)
+    Ok(())
 }
 
 fn export_group(source: &Path, exe: &Path, mut sections: Rpf9Sections, out: &Path) -> Result<()> {

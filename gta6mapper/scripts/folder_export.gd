@@ -4,6 +4,7 @@ const GAME_BUILD := "xbox-series-1.0.2.1"
 const MANIFEST := "manifest.json"
 const CURRENT := "exports/current-mapping.txt"
 const PropBundle = preload("res://scripts/prop_bundle.gd")
+const PropModels = preload("res://scripts/prop_model_bundle.gd")
 
 static func run(root: String, source: String, parent: String, name: String, rows: PackedStringArray, data: Dictionary) -> Dictionary:
 	var directory := DirAccess.open(parent)
@@ -42,8 +43,9 @@ static func prepare(root: String, source: String, staging: String, name: String,
 	var notes := PackedStringArray()
 	var has_props: bool = not data.get("props", []).is_empty()
 	if has_props:
-		var prepared := PropBundle.prepare(root, source, staging, data)
+		var prepared := PropModels.prepare(root, source, staging, data)
 		if not str(prepared.error).is_empty(): return prepared
+		files[MapperRuntimeExport.FILE] = data.get("mapping_format", MapperRuntimeExport.HEADER)
 		files[PropBundle.RESOURCE] = "RPF9OVL1"
 		files[PropBundle.DIFFUSE] = "PNG"
 		notes.append_array(prepared.notes)

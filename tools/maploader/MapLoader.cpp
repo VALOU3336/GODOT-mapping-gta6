@@ -1,0 +1,317 @@
+#include "natives.h"
+#include "MapRuntime.h"
+#include "WorldProbeNatives.h"
+
+#include <array>
+#include <filesystem>
+#include <fstream>
+
+namespace {
+
+namespace fs = std::filesystem;
+using namespace maploader;
+namespace game_api = world_probe::game;
+
+constexpr uint32_t supported_build = 1794606036;
+constexpr uint64_t delete_entity_id = 0x42E65B68B32C7387ull;
+
+HMODULE module_handle{};
+bool toggle_requested{};
+fs::path report_path;
+
+Vector3 game_point(Point p) { return {p.x, p.y, p.z, 0.f}; }
+Point point(Vector3 v) { return {v.x, v.y, v.z}; }
+Entity entity(EntityRef r) { return {r.a, r.b}; }
+EntityRef reference(Entity e) { return {e.a, e.b}; }
+float radians(float degrees) { return std::fmod(degrees, 360.f) * 0.01745329251994329577f; }
+
+float door_swing(uint64_t model) {
+    // The hinges of the Vice City Heights pair are at opposite model origins.
+    switch (model) {
+        case 0x25D904760726F305ull: return 88.f;
+        case 0x093D7C10308DA0BDull: return -88.f;
+        default: return 0.f;
+    }
+}
+
+void log(std::string_view text, bool notification = false) {
+    std::string line = "MapLoader v7: ";
+    line += text;
+    logLine(line.c_str());
+    if (notification) showNotification(line.c_str());
+    std::ofstream file(report_path, std::ios::app);
+    if (file) file << GetTickCount64() << ' ' << line << '\n';
+}
+
+struct Game {
+    struct Door {
+        EntityRef ref;
+        uint64_t model{};
+        Point hinge;
+        float heading{}, swing{}, angle{};
+        bool opening{};
+    };
+
+    std::vector<Door> doors;
+
+    bool prepare_prop(const Spawn& s) const {
+        if (!s.prop || !s.prop->collision) return true;
+        STREAMING::REQUEST_COLLISION_AT_COORD(game_point(s.at));
+        return collision_ready(s.at);
+    }
+
+    bool prop_destroyed(EntityRef ref, const Spawn& spec) const {
+        const auto owned = entity(ref);
+        return exists(ref) && game_api::entity_model(owned) == spec.model && ENTITY::IS_ENTITY_DEAD(owned) != FALSE;
+    }
+
+    bool configure_prop(Entity created, const Spawn& s) const {
+        if (!s.prop) return true;
+        constexpr std::array<uint64_t,11> required{
+            0x58378840A04BF80Full, 0xD56B797C20DBF2F3ull,
+            0x12B7F8D164611CE5ull, 0xF6BAC47309907DF6ull, 0xF0BA562555D0522Cull,
+            0x46F179E0F2F92ADDull, 0x0D0FFA028A20618Cull, 0x3BD903475A3C78C9ull,
+            0x294E68AB82610485ull, 0x9D5FCC36F5C8DF0Eull, 0x18AFB44582A4E077ull
+        };
+        if (std::any_of(required.begin(), required.end(), [](auto id){return !nativeExists(id);})) return false;
+        const auto& prop = *s.prop;
+        const auto previous_lod = ENTITY::GET_ENTITY_LOD_DIST(created);
+        ENTITY::SET_ENTITY_LOD_DIST(created, prop.draw_distance);
+        ENTITY::FREEZE_ENTITY_POSITION(created, TRUE);
+        ENTITY::SET_ENTITY_LOAD_COLLISION_FLAG(created, prop.collision ? TRUE : FALSE);
+        ENTITY::SET_ENTITY_COLLISION(created, prop.collision ? TRUE : FALSE, TRUE, TRUE);
+        ENTITY::SET_ENTITY_INVINCIBLE(created, prop.damageable ? FALSE : TRUE);
+        ENTITY::SET_ENTITY_CAN_BE_DAMAGED(created, prop.damageable ? TRUE : FALSE);
+        const auto actual_lod = ENTITY::GET_ENTITY_LOD_DIST(created);
+        const bool collision = ENTITY::GET_ENTITY_COLLISION_DISABLED(created) == FALSE;
+        const bool damageable = ENTITY::GET_ENTITY_CAN_BE_DAMAGED(created) != FALSE;
+        log("prop settings " + s.name + " lod " + std::to_string(previous_lod) + " -> " + std::to_string(actual_lod)
+            + " collision " + std::to_string(collision) + " damage " + std::to_string(damageable));
+        return actual_lod >= prop.draw_distance && collision == prop.collision && damageable == prop.damageable;
+    }
+
+    bool collision_ready(Point p) const { return ENTITY::HAS_COLLISION_LOADED_AROUND_POSITION(game_point(p)) != FALSE; }
+    bool model_ready(uint64_t model) const { return game_api::loaded_model(model); }
+    bool exists(EntityRef ref) const { return ref.valid() && ENTITY::DOES_ENTITY_EXIST(entity(ref)) != FALSE; }
+
+    EntityRef create(const Spawn& s) {
+        if (!vh::invoke<bool>(game_api::model_valid_id, s.model)) return {};
+        Entity created{};
+        if (s.type == 1) {
+            if (!spawnVehicle(s.model, game_point(s.at), radians(s.heading), &created)) return {};
+        } else {
+            if (!spawnObject(s.model, game_point(s.at), &created)) return {};
+            if (created.valid()) {
+                ENTITY::SET_ENTITY_HEADING(created, radians(s.heading));
+                if (!configure_prop(created, s)) {
+                    log("prop settings unavailable " + s.name);
+                    vh::invoke<void>(delete_entity_id, &created);
+                    return {};
+                }
+                const float swing = door_swing(s.model);
+                if (swing != 0.f && nativeExists(0x294E68AB82610485ull)) {
+                    ENTITY::FREEZE_ENTITY_POSITION(created, TRUE);
+                    doors.push_back({reference(created), s.model, s.at, s.heading, swing});
+                }
+            }
+        }
+        return reference(created);
+    }
+
+    bool remove(EntityRef ref, const Spawn& spec) {
+        auto owned = entity(ref);
+        std::erase_if(doors, [ref](const Door& door) {
+            return door.ref.a == ref.a && door.ref.b == ref.b;
+        });
+        if (!exists(ref) || game_api::entity_model(owned) != spec.model) return true;
+        if (spec.type == 1) {
+            const Ped player = PLAYER::PLAYER_PED_ID();
+            if (player.valid() && PED::IS_PED_IN_ANY_VEHICLE(player, FALSE, FALSE, FALSE)) return false;
+        }
+        // Operate on a handle returned by our own creation, never a looked-up
+        // original map entity. Check the original handle after the pointer call.
+        vh::invoke<void>(delete_entity_id, &owned);
+        return !exists(ref);
+    }
+
+    void hide(const Mask& mask) const { game_api::hide(game_point(mask.at), mask.radius, mask.model); }
+    void restore(const Mask& mask) const { game_api::restore(game_point(mask.at), mask.radius, mask.model); }
+
+    void report(std::string_view action, const std::string& id) const {
+        log(std::string(action) + " [" + id + "]");
+    }
+
+    void update_doors(Point player, float seconds) {
+        std::erase_if(doors, [&](Door& door) {
+            const auto leaf = entity(door.ref);
+            if (!exists(door.ref)) return true;
+            const auto dx = player.x - door.hinge.x;
+            const auto dy = player.y - door.hinge.y;
+            const auto radius = door.opening ? 2.25f : 1.80f;
+            const bool should_open = dx * dx + dy * dy < radius * radius
+                && std::abs(player.z - door.hinge.z - 1.f) < 1.20f;
+            door.opening = should_open;
+            const auto target = should_open ? door.swing : 0.f;
+            if (door.angle != target) {
+                if (game_api::entity_model(leaf) != door.model) return true;
+                const auto step = seconds * 155.f;
+                door.angle += std::clamp(target - door.angle, -step, step);
+                ENTITY::SET_ENTITY_HEADING(leaf, radians(door.heading + door.angle));
+                if (door.angle == target) log(should_open ? "door opened" : "door closed");
+            }
+            return false;
+        });
+    }
+};
+
+fs::path directory() {
+    std::array<wchar_t, 32768> path{};
+    const auto length = GetModuleFileNameW(module_handle, path.data(), DWORD(path.size()));
+    if (length == 0 || length >= path.size()) return {};
+    return fs::path(path.data()).parent_path();
+}
+
+struct FileStamp {
+    fs::file_time_type modified;
+    uintmax_t bytes{};
+    bool operator==(const FileStamp& o) const { return modified == o.modified && bytes == o.bytes; }
+};
+
+std::optional<FileStamp> stamp(const fs::path& path) {
+    std::error_code error;
+    const auto modified = fs::last_write_time(path, error);
+    if (error) return std::nullopt;
+    const auto bytes = fs::file_size(path, error);
+    if (error) return std::nullopt;
+    return FileStamp{modified, bytes};
+}
+
+class Source {
+public:
+    explicit Source(const fs::path& folder) : package_(folder / L"mapping.rmp"), legacy_(folder / L"placements.txt") {
+        std::array<wchar_t, 32768> path{};
+        const auto length = GetEnvironmentVariableW(L"MAPPER_PLACEMENTS", path.data(), DWORD(path.size()));
+        if (length && length < path.size()) {
+            package_ = path.data();
+            // An alternate mapping must never load the main mapping as a fallback.
+            versioned_ = true;
+        }
+    }
+
+    void poll(Runtime& runtime) {
+        auto current = stamp(package_);
+        bool is_legacy = false;
+        if (!current) {
+            // Once a versioned package has been applied, a missing or temporarily
+            // locked file cannot silently replace it with an older legacy export.
+            if (versioned_) return;
+            current = stamp(legacy_);
+            is_legacy = true;
+            if (!current) return;
+        }
+        if (seen_ == current && is_legacy == seen_legacy_) return;
+        if (current->bytes > max_bytes) {
+            seen_ = current;
+            seen_legacy_ = is_legacy;
+            log("export refused: file exceeds the size limit", true);
+            return;
+        }
+        const auto& path = is_legacy ? legacy_ : package_;
+        std::ifstream file(path, std::ios::binary);
+        if (!file) return;
+        std::string data(static_cast<size_t>(current->bytes), '\0');
+        if (!data.empty() && !file.read(data.data(), static_cast<std::streamsize>(data.size()))) return;
+        if (!(stamp(path) == current) || file.peek() != EOF) return;
+        seen_ = current;
+        seen_legacy_ = is_legacy;
+        auto parsed = parse(data, is_legacy);
+        if (!parsed.error.empty()) {
+            log("export refused: " + parsed.error, true);
+            return;
+        }
+        size_t masks = 0, additions = 0;
+        for (const auto& entry : parsed.entries) {
+            masks += entry.mask ? 1 : 0;
+            additions += entry.spawn ? 1 : 0;
+        }
+        runtime.replace(std::move(parsed.entries));
+        versioned_ = !is_legacy;
+        log("export loaded: " + std::to_string(additions) + " additions, " + std::to_string(masks) + " originals", true);
+    }
+
+private:
+    fs::path package_, legacy_;
+    std::optional<FileStamp> seen_;
+    bool seen_legacy_ = false, versioned_ = false;
+};
+
+void on_key(DWORD key, WORD, BYTE, BOOL, BOOL alt, BOOL, BOOL released) {
+    if (key == VK_F7 && !alt && released) toggle_requested = true;
+}
+
+void script_main() {
+    const auto mods = directory();
+    const auto folder = mods / L"CustomMap";
+    report_path = folder / L"MapLoader.log";
+    if (mods.empty() || !fs::exists(folder) || getGameVersion() != supported_build || getHookVersion() < 0x000600) {
+        log("inactive: Xbox 1.0.2.1, ViceHook 0.6.0 and mods/CustomMap required");
+        for (;;) WAIT(1500);
+    }
+    constexpr std::array<uint64_t, 12> required{
+        game_api::hide_id, game_api::restore_id, game_api::model_valid_id, game_api::model_loaded_id,
+        game_api::entity_model_id, delete_entity_id, 0xEC63BA54940423B9ull, 0xBA3B9AE430D463F9ull,
+        0x6471F11FF69D8A77ull, 0xD1F0E9882BD42914ull, 0x6C660BB25792A0F9ull,
+        0xE2DA35F466854298ull
+    };
+    for (const auto id : required) {
+        if (id && !nativeExists(id)) {
+            log("inactive: a required script function is missing");
+            for (;;) WAIT(1500);
+        }
+    }
+    Runtime runtime;
+    Game game;
+    Source source(folder);
+    log("ready; F7 toggles the exported map");
+    ULONGLONG next_poll = 0, next_tick = 0;
+    auto previous = GetTickCount64();
+    for (;;) {
+        const auto now = GetTickCount64();
+        if (now >= next_poll) {
+            source.poll(runtime);
+            next_poll = now + 1000;
+        }
+        if (toggle_requested) {
+            toggle_requested = false;
+            runtime.toggle();
+            log(runtime.enabled() ? "exported map enabled" : "restoring original map", true);
+        }
+        if (now >= next_tick || !game.doors.empty()) {
+            const auto player = PLAYER::PLAYER_PED_ID();
+            if (player.valid() && ENTITY::DOES_ENTITY_EXIST(player)) {
+                const auto at = point(ENTITY::GET_ENTITY_COORDS(player, FALSE));
+                if (now >= next_tick) runtime.tick(game, at);
+                if (runtime.enabled() && !game.doors.empty()) {
+                    game.update_doors(at, (std::min)(float(now - previous) * .001f, .10f));
+                }
+            }
+            if (now >= next_tick) next_tick = now + 200;
+        }
+        previous = now;
+        WAIT(game.doors.empty() ? 200 : 20);
+    }
+}
+
+} // namespace
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        module_handle = module;
+        scriptRegister(module, script_main);
+        keyboardHandlerRegister(on_key);
+    } else if (reason == DLL_PROCESS_DETACH) {
+        keyboardHandlerUnregister(on_key);
+        scriptUnregister(module);
+    }
+    return TRUE;
+}

@@ -4,7 +4,8 @@ const Props = preload("res://scripts/custom_props.gd")
 var error := ""
 var atlas: Image
 var models := []
-var bounds := []
+var collision_groups := []
+var grid_used := false
 
 func _initialize() -> void:
 	run.call_deferred()
@@ -16,6 +17,7 @@ func run() -> void:
 		return
 	var plan: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
 	var output := args[0].get_base_dir()
+	var grid := int(plan.get("grid", 0))
 	for item in plan.props:
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
@@ -41,7 +43,7 @@ func run() -> void:
 		var unique := topology(local_positions, geometry.indices)
 		for i in local_positions.size(): local_positions[i] = rotation * (local_positions[i] * size) + delta
 		geometry.positions = local_positions
-		bounds.append_array(component_boxes(unique, geometry.positions))
+		collision_groups.append(component_boxes(unique, geometry.positions))
 		var mesh := weld(geometry)
 		var importer := ImporterMesh.new()
 		importer.add_surface(Mesh.PRIMITIVE_TRIANGLES, mesh)
@@ -50,7 +52,15 @@ func run() -> void:
 		for i in importer.get_surface_lod_count(0): levels.append(importer.get_surface_lod_indices(0, i))
 		levels.sort_custom(func(a, b): return a.size() > b.size())
 		print("%s · triangles %s" % [item.label, str(levels.map(func(i): return i.size() / 3))])
-		models.append({"mesh": importer.get_surface_arrays(0), "levels": levels})
+		var fallback := []
+		if plan.has("grid_levels"):
+			for level in 3:
+				var detail := int(plan.grid_levels[level])
+				fallback.append(cluster_mesh(geometry, detail, false) if detail > 0 else mesh)
+		elif grid > 0:
+			for level in 3:
+				fallback.append(cluster_mesh(geometry, maxi(2, grid - mini(level, 1)), level > 0 and plan.get("distant_palette", false)))
+		models.append({"mesh": importer.get_surface_arrays(0), "levels": levels, "fallback": fallback})
 	if error.is_empty():
 		for i in 3:
 			var path := output.path_join("lod%d.glb" % i)
@@ -61,12 +71,19 @@ func run() -> void:
 			print("LOD %d · %d triangles" % [i, triangles])
 	if error.is_empty() and (atlas == null or atlas.save_png(output.path_join("props-albedo.png")) != OK):
 		error = "Impossible d’écrire la texture diffuse."
+	var requested := 0
+	var lines := PackedStringArray()
 	if error.is_empty():
-		var lines := PackedStringArray()
-		for b in bounds: lines.append("%.6f %.6f %.6f %.6f %.6f %.6f" % b)
+		for group in collision_groups: requested += group.size()
+		var slots := int(plan.get("collision_slots", 12))
+		if collision_groups.size() > slots:
+			error = "Impossible de réserver une collision par prop dans la ressource."
+		else:
+			lines = collision_rows(collision_groups, requested, slots)
+	if error.is_empty():
 		if MapperDocument.write_atomic(output.path_join("collisions.txt"), "\n".join(lines)) != OK:
 			error = "Impossible d’écrire les volumes de collision."
-	var result := {"error": error}
+	var result := {"error": error, "requested_collisions": requested, "collision_count": lines.size(), "grid_used": grid_used}
 	var saved := MapperDocument.write_atomic(output.path_join("mesh-result.json"), JSON.stringify(result))
 	quit(0 if error.is_empty() and saved == OK else 1)
 
@@ -153,11 +170,106 @@ func component_boxes(parents: PackedInt32Array, positions: PackedVector3Array) -
 		for i in range(1, boxes.size()):
 			if boxes[i].get_center().distance_squared_to(small.get_center()) < boxes[nearest].get_center().distance_squared_to(small.get_center()): nearest = i
 		boxes[nearest] = boxes[nearest].merge(small)
-	var result := []
-	for box in boxes:
-		var grown: AABB = box.grow(0.005)
-		result.append([grown.position.x, -grown.end.z, grown.position.y, grown.end.x, -grown.position.z, grown.end.y])
-	return result
+	return boxes
+
+func collision_rows(groups: Array, count: int, slots: int) -> PackedStringArray:
+	# Merge within a placement so an empty passage between two props stays empty.
+	while count > slots:
+		var best_cost := INF
+		var best: Array = []
+		var first := 0
+		var second := 0
+		for group in groups:
+			for i in group.size():
+				for j in range(i + 1, group.size()):
+					var a: AABB = group[i]
+					var b: AABB = group[j]
+					var cost := a.merge(b).get_volume() - a.get_volume() - b.get_volume()
+					if cost < best_cost:
+						best = group
+						best_cost = cost
+						first = i
+						second = j
+		best[first] = best[first].merge(best[second])
+		best.remove_at(second)
+		count -= 1
+	var lines := PackedStringArray()
+	for group in groups:
+		for box in group:
+			var b: AABB = box.grow(0.005)
+			lines.append("%.6f %.6f %.6f %.6f %.6f %.6f" % [b.position.x, -b.end.z, b.position.y, b.end.x, -b.position.z, b.end.y])
+	return lines
+
+func cluster_mesh(geometry: Dictionary, detail: int, distant_palette: bool) -> Array:
+	var source: PackedVector3Array = geometry.positions
+	var box := AABB(source[0], Vector3.ZERO)
+	for p in source: box = box.expand(p)
+	var step := (box.size / float(detail)).max(Vector3.ONE * 0.0001)
+	var cells := {}
+	var sums := PackedVector3Array()
+	var counts := PackedInt32Array()
+	var remap := PackedInt32Array()
+	remap.resize(source.size())
+	for i in source.size():
+		var point_in_grid := (source[i] - box.position) / step
+		var key := Vector3i(point_in_grid.floor()).clamp(Vector3i.ZERO, Vector3i.ONE * (detail - 1))
+		if not cells.has(key):
+			cells[key] = sums.size()
+			sums.append(Vector3.ZERO)
+			counts.append(0)
+		var cell: int = cells[key]
+		remap[i] = cell
+		sums[cell] += source[i]
+		counts[cell] += 1
+	for i in sums.size(): sums[i] /= counts[i]
+	var faces := {}
+	var palette := {}
+	var is_palette := distant_palette
+	for i in range(0, geometry.indices.size(), 3):
+		var source_a: int = geometry.indices[i]
+		var source_b: int = geometry.indices[i + 1]
+		var source_c: int = geometry.indices[i + 2]
+		var a := remap[source_a]
+		var b := remap[source_b]
+		var c := remap[source_c]
+		var area := (source[source_b] - source[source_a]).cross(source[source_c] - source[source_a]).length_squared()
+		if is_palette:
+			var uv: Vector2 = geometry.uvs[source_a]
+			is_palette = uv == geometry.uvs[source_b] and uv == geometry.uvs[source_c]
+			if is_palette: palette[uv] = palette.get(uv, 0.0) + sqrt(area)
+		if a == b or a == c or b == c: continue
+		var key := Vector3i(a, b, c)
+		if b < a and b < c: key = Vector3i(b, c, a)
+		elif c < a and c < b: key = Vector3i(c, a, b)
+		if not faces.has(key) or area > faces[key].area:
+			faces[key] = {"area": area, "corners": [source_a, source_b, source_c]}
+	var dominant := Vector2.ZERO
+	var dominant_area := 0.0
+	if is_palette:
+		for uv in palette:
+			if palette[uv] > dominant_area:
+				dominant_area = palette[uv]
+				dominant = uv
+	# Preserve source UV seams. A palette asset can share its dominant colour at a distance.
+	var result := {"positions": PackedVector3Array(), "uvs": PackedVector2Array(), "indices": PackedInt32Array()}
+	for face in faces.values():
+		for corner in face.corners:
+			result.indices.append(result.positions.size())
+			result.positions.append(sums[remap[corner]])
+			result.uvs.append(dominant if is_palette else geometry.uvs[corner])
+	if not result.positions.is_empty():
+		var low: float = result.positions[0].y
+		var high := low
+		for point in result.positions:
+			low = minf(low, point.y)
+			high = maxf(high, point.y)
+		# Keep the GLB's contact height and top when the grid averages boundary vertices.
+		if high - low > 0.0001:
+			for i in result.positions.size():
+				var point: Vector3 = result.positions[i]
+				point.y = lerpf(box.position.y, box.end.y, inverse_lerp(low, high, point.y))
+				result.positions[i] = point
+	return weld(result)
 
 func weld(geometry: Dictionary) -> Array:
 	var indices := PackedInt32Array()
@@ -206,13 +318,21 @@ func write_lod(path: String, level: int, reduction: int, small_lod: int) -> int:
 			if level == 1 and small_lod == 0: offset += 1
 		var best := mini(levels.size() - 1, offset)
 		var selected: PackedInt32Array = levels[best]
+		var mesh: Array = model.mesh
+		if not model.fallback.is_empty():
+			var proxy: Array = model.fallback[level]
+			var reduced: PackedInt32Array = proxy[Mesh.ARRAY_INDEX]
+			if not reduced.is_empty() and reduced.size() < selected.size():
+				mesh = proxy
+				selected = reduced
+				grid_used = true
 		var map := {}
 		for id in selected:
 			if not map.has(id):
 				map[id] = positions.size()
-				positions.append(model.mesh[Mesh.ARRAY_VERTEX][id])
-				normals.append(model.mesh[Mesh.ARRAY_NORMAL][id])
-				uvs.append(model.mesh[Mesh.ARRAY_TEX_UV][id])
+				positions.append(mesh[Mesh.ARRAY_VERTEX][id])
+				normals.append(mesh[Mesh.ARRAY_NORMAL][id])
+				uvs.append(mesh[Mesh.ARRAY_TEX_UV][id])
 			indices.append(map[id])
 	if positions.size() > 65535: return 0
 	var binary := StreamPeerBuffer.new()

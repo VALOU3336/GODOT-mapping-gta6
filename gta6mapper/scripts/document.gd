@@ -161,6 +161,12 @@ func load_text(text: String, catalogue: Dictionary) -> bool:
 				error = "Taille de prop personnalisé invalide : " + model
 				return false
 			cleaned.back().size_factor = float(factor)
+		for flag in ["prop_collision", "prop_damageable"]:
+			if not row.has(flag): continue
+			if not meta.get("custom", false) or not row[flag] is bool:
+				error = "Réglage de prop personnalisé invalide : " + model
+				return false
+			cleaned.back()[flag] = row[flag]
 		var visual_basis = row.get("visual_basis")
 		if visual_basis != null:
 			if not visual_basis is Array or not MapperWorldEdit.valid_transform(visual_basis + [0.0, 0.0, 0.0]):
