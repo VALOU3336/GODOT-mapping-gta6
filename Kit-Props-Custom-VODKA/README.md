@@ -40,6 +40,18 @@ Vérifie le ruban et les faces du carton, éloigne-toi pour vérifier la silhoue
 
 Tu peux ouvrir `kenney-200-mapper.json` dans le Mapper, choisir une autre taille ou déplacer la caisse et enregistrer le projet. Fournis ensuite ce projet à `Preparer.ps1` avec `-Projet 'C:\chemin\projet.json'` à la place de `-Taille 200`. Pour cet essai, le projet doit avoir une seule caisse Kenney active. Avec `Preparer.ps1`, `-VerificationSeule` génère le paquet et contrôle le placement sans préparer la copie de 71 Gio de `levels.rpf`. Avec `Lancer.ps1`, cette option contrôle un bac déjà préparé sans démarrer VODKA. Si tu possèdes déjà une copie préparée pour le même paquet, `-ArchivePreparee 'E:\essai\resources\levels.rpf'` la vérifie et la réutilise en lecture.
 
-Le kit charge un seul modèle de jeu déjà enregistré. La galerie réunit les trois accessoires dans cette ressource. La collision de la caisse correspond à une boîte, le seau utilise un cylindre pour son corps et le panneau utilise des boîtes pour le poteau et les flèches. Les autres GLB importés dans le Mapper restent utilisables dans l’éditeur en attendant leur propre ressource native.
+Le kit charge un seul modèle de jeu déjà enregistré. La galerie réunit les trois accessoires dans cette ressource. La collision de la caisse correspond à une boîte, le seau utilise un cylindre pour son corps et le panneau utilise des boîtes pour le poteau et les flèches.
 
 Pour revenir à ta partie habituelle, ferme cette session puis ouvre le lanceur VODKA normal. Le dossier d’essai contient la copie de l’archive, le magasin de textures généré, les modules et le profil d’essai. Garde-le pour rejouer ou supprime-le une fois la partie fermée après avoir récupéré les sauvegardes d’essai qui t’intéressent.
+
+## Lancer un mapping exporté
+
+Depuis un dossier exporté, utilise **Jouer avec ce mapping.bat**. Si tu as déplacé le dossier ou si VODKA est installé ailleurs, ouvre PowerShell dans le dossier du mapping et indique les trois chemins de ton PC.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\Lancer le mapping.ps1' `
+  -DossierMapper 'D:\GTA6Mapper' -DossierJeu 'E:\Jeux\GTA6.Xbox.v1.0.2.1' `
+  -Vodka 'D:\VODKA\vodka.exe'
+```
+
+Le dossier GTA6 Mapper doit contenir le kit VODKA. Le lanceur vérifie les empreintes des ressources et prépare une copie locale pour le mode Histoire. Les placements du jeu et les props personnalisés sont activés ensemble. Node.js est utilisé pour les essais Kenney préparés à partir des sources, tandis que le mapping exporté contient déjà ses ressources.

@@ -6,6 +6,7 @@ param(
     [ValidateRange(25, 400)] [int] $Taille = 200,
     [string] $Projet,
     [switch] $Galerie,
+    [string] $PaquetMapping,
     [string] $ArchivePreparee,
     [switch] $VerificationSeule
 )
@@ -23,8 +24,7 @@ Assert-Titre $title
 $repo = Split-Path -Parent $PSScriptRoot
 $native = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/facade-native.exe'), (Join-Path $repo 'tools/facade-native/target/release/facade-native.exe'))
 $openrage = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/openrage-cli-facade.exe'), (Join-Path $repo 'tools/facade-native/target/release/openrage-cli-facade.exe'))
-$node = (Get-Command node.exe -ErrorAction Stop).Source
-$asset = Resolve-Premier @((Join-Path $PSScriptRoot 'kenney-box.glb'), (Join-Path $repo 'gta6mapper/data/kenney-box.glb'))
+if ($PaquetMapping -and ($Galerie -or $Projet -or $PSBoundParameters.ContainsKey('Taille'))) { throw 'Le paquet contient déjà le maillage et les placements du projet.' }
 if ($Galerie -and ($Projet -or $PSBoundParameters.ContainsKey('Taille'))) { throw 'La galerie utilise les dimensions du pack Kenney. Utilise -Projet ou -Taille pour la caisse seule.' }
 
 $position = @(-1127.4, -1730.56, 3.129)
@@ -58,16 +58,32 @@ while ($ancestor) {
     if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Le dossier du test doit etre en dehors des liens et jonctions.' }
     $ancestor = $ancestor.Parent
 }
-$portRoot = Split-Path -Parent $port
-foreach ($protected in @($game, $portRoot)) {
-    if ($out.Equals($protected, 'OrdinalIgnoreCase') -or $out.StartsWith($protected.TrimEnd('\') + '\', 'OrdinalIgnoreCase')) {
-        throw 'Le dossier du test doit être en dehors des installations du jeu et de VODKA.'
-    }
+if ($out.Equals($game, 'OrdinalIgnoreCase') -or $out.StartsWith($game.TrimEnd('\') + '\', 'OrdinalIgnoreCase')) {
+    throw 'Le dossier du test doit être en dehors du dossier du jeu.'
 }
 $build = Join-Path $out 'fabrication'
 [void][IO.Directory]::CreateDirectory($build)
 $addon = Join-Path $out 'kenney.rpfmod'
 $placement = Join-Path $out 'mapping.rmp'
+if ($PaquetMapping) {
+    $bundle = (Resolve-Path -LiteralPath $PaquetMapping).Path
+    $manifest = Get-Content -Raw -LiteralPath (Join-Path $bundle 'manifest.json') | ConvertFrom-Json
+    if ($manifest.schema -ne 1 -or $manifest.gameBuild -ne 'xbox-series-1.0.2.1') { throw 'Paquet de mapping incompatible.' }
+    $atlas = 'props-albedo.png'
+    $targets = @{ 'mapping.rmp' = $placement; 'props.rpfmod' = $addon; 'props-albedo.png' = (Join-Path $build $atlas) }
+    foreach ($name in $targets.Keys) {
+        $entry = @($manifest.files | Where-Object name -eq $name)
+        if ($entry.Count -ne 1 -or $entry[0].sha256 -notmatch '^[0-9a-f]{64}$') { throw "Manifest incomplet - $name" }
+        $entryFile = Get-Item -LiteralPath (Join-Path $bundle $name)
+        if ($entryFile.PSIsContainer -or ($entryFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entryFile.Length -ne $entry[0].size -or $entryFile.Length -gt 64MB) {
+            throw "Fichier invalide - $name"
+        }
+        [IO.File]::Copy($entryFile.FullName, $targets[$name], $false)
+        if ((Get-FileHash -LiteralPath $targets[$name]).Hash -ne $entry[0].sha256) { throw "Empreinte invalide - $name" }
+    }
+} else {
+$node = (Get-Command node.exe -ErrorAction Stop).Source
+$asset = Resolve-Premier @((Join-Path $PSScriptRoot 'kenney-box.glb'), (Join-Path $repo 'gta6mapper/data/kenney-box.glb'))
 @('MAPLOADER_WORLD 1', "A kenney_kit 7093332492623251408 $xyz $cap 0 prop_barrier_windsock_01a") | Set-Content -LiteralPath $placement -Encoding ascii
 $exportArgs = @()
 if ($Galerie) {
@@ -97,6 +113,7 @@ foreach ($lod in 0..2) {
     $previous = $next
 }
 Invoke-Outil $native (@($exportCommand, $rpf, $title, $previous, $addon) + $exportArgs)
+}
 if ($VerificationSeule) { Write-Output "Paquet verifie : $addon"; return }
 
 $resources = Join-Path $out 'resources'

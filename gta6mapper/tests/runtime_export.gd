@@ -55,5 +55,14 @@ func run() -> void:
 	check(saved.error == OK and saved.mirrors == OK and FileAccess.get_file_as_string(path + "/mapping.rmp") == export.package, "normal export writer creates one runtime package")
 	var cleared := MapperRuntimeExport.build(MapperDocument.new(), catalogue.by_name)
 	check(cleared.package == "MAPLOADER_WORLD 1\n" and cleared.count == 0, "valid empty export to restore the map")
+	var mixed := MapperDocument.new()
+	catalogue.add_custom_models({"custom_fixture": {"label": "Prop importé"}})
+	var prop := mixed.add(catalogue.by_name["custom_fixture"], [10.0, 20.0, 3.0])
+	prop.size_factor = 1.5
+	mixed.add(catalogue.by_name["cheetah2"], [12.0, 20.0, 3.0])
+	var plan := MapperRuntimeExport.build(mixed, catalogue.by_name, {}, {}, true)
+	check(plan.count == 1 and plan.package.contains("cheetah2") and plan.props.size() == 1 and plan.skipped.is_empty(),
+		"Mixed export keeps the stock car and requests a native custom resource")
+	check(plan.props[0].position == [10.0, 20.0, 3.0] and plan.props[0].scale == 1.5, "Custom export preserves the authored placement and size")
 	print("RUNTIME EXPORT TESTS failures=", failed)
 	quit(0 if failed == 0 else 1)

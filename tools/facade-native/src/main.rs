@@ -519,6 +519,9 @@ fn run(args: &[String]) -> Result<()> {
         (Some("export-kenney-bench-trial"), 5) => prop_trial::export_bench(
             Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]),
         ),
+        (Some("export-prop-bundle"), 6) => prop_trial::export_prop_bundle(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), Path::new(&args[5]),
+        ),
         (Some("extract-kenney-box-donor"), 4) => prop_trial::extract_donor(
             Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]),
         ),

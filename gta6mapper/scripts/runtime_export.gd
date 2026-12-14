@@ -55,11 +55,13 @@ static func nearby_mask_radius(id: String, edit: Dictionary, nearby: Dictionary,
 		radius = minf(radius, distance - 0.05)
 	return radius
 
-static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {}, native_edits := {}) -> Dictionary:
+static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {}, native_edits := {}, include_props := false) -> Dictionary:
 	var lines := PackedStringArray([HEADER])
 	var legacy := PackedStringArray()
 	var placements := []
 	var skipped := PackedStringArray()
+	var props := []
+	var prop_errors := PackedStringArray()
 	var masks := 0
 	var swaps := 0
 	for o in doc.objects:
@@ -67,12 +69,18 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 			skipped.append("%s · bloc intérieur" % o.model)
 			continue
 		if not o.get("enabled", true): continue
+		var model := str(o.model)
+		var meta: Dictionary = catalogue.get(model, {})
+		if include_props and meta.get("custom", false):
+			if o.has("visual_basis") or not EDIT.numbers(o.pos, 3, 20000.0) or not EDIT.numeric(o.rot) or not MapperDocument.valid_size_factor(MapperDocument.size_factor(o)):
+				prop_errors.append("%s · position, inclinaison ou taille non exportable" % meta.label)
+			else:
+				props.append({"model": model, "label": meta.label, "position": o.pos, "heading": fposmod(float(o.rot), 360.0), "scale": MapperDocument.size_factor(o)})
+			continue
 		if o.has("visual_basis"):
 			skipped.append("%s · échelle ou inclinaison conservée dans le projet" % o.model)
 			continue
-		var model := str(o.model)
-		if catalogue.get(model, {}).get("custom", false):
-			var meta: Dictionary = catalogue[model]
+		if meta.get("custom", false):
 			var reason := "utilise Tester en jeu dans l’inspecteur" if model == MapperCustomProps.SAMPLE else "ressource de jeu à préparer"
 			skipped.append("%s · %s" % [meta.label, reason])
 			continue
@@ -150,9 +158,10 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 		var cap := rad_to_deg(pose.basis.get_euler().y)
 		lines.append("R %s %s %s" % [runtime_id, origin_text, spawn_text(key, destination, cap, 0, new_name)])
 		swaps += 1
-	var error := "" if lines.size() <= MAX_ENTRIES + 1 else "Le chargeur accepte 8 192 opérations par export."
+	var error := "" if lines.size() + int(not props.is_empty()) <= MAX_ENTRIES + 1 else "Le chargeur accepte 8 192 opérations par export."
+	if not prop_errors.is_empty(): error = "\n".join(prop_errors)
 	return {"package": "\n".join(lines) + "\n", "placements": placements, "legacy": "\n".join(legacy) + ("\n" if not legacy.is_empty() else ""),
-		"masks": masks, "swaps": swaps, "skipped": skipped, "error": error, "count": lines.size() - 1}
+		"masks": masks, "swaps": swaps, "skipped": skipped, "props": props, "error": error, "count": lines.size() - 1}
 
 static func upright(basis: Basis) -> bool:
 	return basis.y.distance_to(Vector3.UP) < 0.015 and absf(basis.x.y) < 0.015 and absf(basis.z.y) < 0.015 		and absf(basis.x.length() - 1.0) < 0.015 and absf(basis.z.length() - 1.0) < 0.015 		and absf(basis.determinant() - 1.0) < 0.035

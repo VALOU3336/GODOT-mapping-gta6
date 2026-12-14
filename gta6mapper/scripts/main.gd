@@ -1491,7 +1491,8 @@ func export_game(destination: String = "") -> void:
 		return
 	var workspace := MapperPaths.root()
 	var portable := not destination.is_empty()
-	if not portable and FacadeExport.pending(workspace):
+	var has_custom: bool = doc.objects.any(func(item): return item.get("enabled", true) and item.get("custom", false))
+	if not portable and not has_custom and FacadeExport.pending(workspace):
 		var ready := make_dialog("Installer l’export Tequesta")
 		ready.dialog_text = "Le paquet Tequesta a été vérifié. Publie-le, puis relance le jeu pour l’appliquer."
 		ready.get_ok_button().text = "Installer"
@@ -1511,9 +1512,27 @@ func export_game(destination: String = "") -> void:
 			return
 	var out := workspace + "/mods/CustomMap"
 	var nearby := live_world.world_records if live_world != null else {}
-	var data := MapperRuntimeExport.build(doc, cat.by_name, nearby, batch.ids)
+	var data := MapperRuntimeExport.build(doc, cat.by_name, nearby, batch.ids, true)
 	if not str(data.error).is_empty():
-		status("Export refusé · " + str(data.error))
+		show_export_result("Export refusé", str(data.error))
+		return
+	var prop_count: int = data.props.size()
+	if prop_count > 0:
+		if int(batch.count) > 0:
+			show_export_result("Export refusé", "Le montage des props et celui des ouvertures de façade demandent deux exports distincts.")
+			return
+		var folder := destination if portable else workspace + "/exports"
+		if DirAccess.make_dir_recursive_absolute(folder) != OK:
+			show_export_result("Export refusé", "Impossible de créer le dossier d’export.")
+			return
+		var dialog := make_dialog("Exporter le mapping avec ses props")
+		dialog.dialog_text = "%d placements natifs et %d props personnalisés. Les props sont préparés ensemble avec leur texture et leurs collisions. Au premier lancement, prévois environ 75 Gio pour la copie de ressources." % [data.placements.size(), prop_count]
+		if not data.skipped.is_empty(): dialog.dialog_text += "\n\nÉléments réservés au projet\n" + "\n".join(data.skipped)
+		dialog.get_ok_button().text = "Exporter"
+		dialog.add_cancel_button("Annuler")
+		dialog.canceled.connect(dialog.queue_free)
+		dialog.confirmed.connect(start_folder_export.bind(folder, batch.rows, data.duplicate(true), doc.path.get_file().get_basename()))
+		dialog.popup_centered(Vector2i(610, 245))
 		return
 	var empty_export := int(data.count) == 0 and int(batch.count) == 0
 	var remove_facades := not portable and int(batch.count) == 0 and FacadeExport.active(workspace)
@@ -1577,8 +1596,13 @@ func start_folder_export(destination: String, rows: PackedStringArray, data: Dic
 	dialog.dialog_text = str(result.path)
 	if not result.notes.is_empty(): dialog.dialog_text += "\n\n" + "\n".join(result.notes)
 	dialog.add_button("Ouvrir le dossier", true, "open_folder")
+	if result.get("props", false): dialog.add_button("Lancer avec VODKA", false, "launch_props")
 	dialog.custom_action.connect(func(action: StringName):
 		if action == &"open_folder": OS.shell_open(str(result.path))
+		if action == &"launch_props":
+			var launch := str(result.path).path_join("Lancer le mapping.ps1")
+			if OS.create_process("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launch, "-DossierMapper", MapperPaths.root(), "-DossierJeu", MapperPaths.game()], true) < 0:
+				status("Impossible de démarrer le lanceur du mapping.")
 	)
 	dialog.popup_centered(Vector2i(610, 230))
 

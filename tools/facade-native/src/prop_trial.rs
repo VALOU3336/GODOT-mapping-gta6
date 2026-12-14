@@ -201,15 +201,61 @@ fn fit_bench_collision(sections: &mut Rpf9Sections) -> Result<()> {
 
 pub(super) fn export_bench(source: &Path, exe: &Path, converted: &Path, out: &Path) -> Result<()> {
     let mut sections = read(&fs::read(converted)?)?;
+    fit_bench_collision(&mut sections)?;
+    export_group(source, exe, sections, out)
+}
+
+pub(super) fn export_prop_bundle(source: &Path, exe: &Path, converted: &Path, volumes: &Path, out: &Path) -> Result<()> {
+    if fs::metadata(volumes)?.len() > 4096 {
+        return Err("Fichier de collisions trop grand".into());
+    }
+    let rows = fs::read_to_string(volumes)?.lines().map(|line| -> Result<_> {
+        let fields = line.split_whitespace().map(str::parse::<f32>).collect::<std::result::Result<Vec<_>, _>>()?;
+        let [x, y, z, end_x, end_y, end_z] = fields.as_slice() else { return Err("Six coordonnées attendues par volume".into()); };
+        if fields.iter().any(|v| !v.is_finite() || v.abs() > 40.0) || x >= end_x || y >= end_y || z >= end_z {
+            return Err("Volume de collision invalide ou trop éloigné du pivot".into());
+        }
+        Ok(([*x, *y, *z], [*end_x, *end_y, *end_z]))
+    }).collect::<Result<Vec<_>>>()?;
+    let mut sections = read(&fs::read(converted)?)?;
+    let holder = BoundHolder::Drawable;
+    let original = holder.read(&sections)?;
+    let boxes = original.children.iter().filter(|child| matches!(child.bound, Some(Ok(ChildBound::Box { .. })))).count();
+    if rows.is_empty() || rows.len() > boxes {
+        return Err("Le lot ne tient pas dans les volumes de collision du donneur".into());
+    }
+    let mut remaining = boxes;
+    for (index, child) in original.children.iter().enumerate().rev() {
+        let is_box = matches!(child.bound, Some(Ok(ChildBound::Box { .. })));
+        if !is_box || remaining > rows.len() {
+            reshape_bound_body(&mut sections, holder, &BoundReshape::DeleteChild { child: index })?;
+            if is_box { remaining -= 1; }
+        }
+    }
+    let mut edited = holder.read(&sections)?;
+    for (child, (low, high)) in edited.children.iter_mut().zip(rows.iter().copied()) {
+        set_bench_box(child, low, high)?;
+    }
+    fit_composite_box(&mut edited)?;
+    write_drawable_bound(&mut sections.virtual_section, &sections.physical, &edited)?;
+    let back = holder.read(&sections)?;
+    if back.children.len() != rows.len() || back.box_min != edited.box_min || back.box_max != edited.box_max {
+        return Err("Les volumes du lot diffèrent après relecture".into());
+    }
+    println!("{} volumes de collision relus", rows.len());
+    export_group(source, exe, sections, out)
+}
+
+fn export_group(source: &Path, exe: &Path, mut sections: Rpf9Sections, out: &Path) -> Result<()> {
     let drawable = read_drawable(&sections.virtual_section, Some(&sections.physical))?;
     if drawable.name != "prop_barrier_windsock_01a.#dr" || drawable.levels[..3].iter().any(Option::is_none) {
         return Err("Le banc attend le donneur à trois LOD d’origine".into());
     }
-    fit_bench_collision(&mut sections)?;
     let (mut original, keys, mut patch) = open_donor(source, exe)?;
     let donor = read_inflated(&patch.body, VIRTUAL_BYTES)?;
     sections = resource_pack::visual(&donor, &sections)?;
     let back = read_drawable(&sections.virtual_section, Some(&sections.physical))?;
+    println!("Distances LOD du donneur : {:?}", back.lod_distances);
     let lod_addresses = [0x50, 0x58, 0x60].map(|field| virtual_ptr(&sections.virtual_section, field));
     let [first, second, third] = lod_addresses;
     let (first, second, third) = (first?, second?, third?);

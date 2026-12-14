@@ -8,7 +8,11 @@ Dans le catalogue, **Importer GLB…** ajoute un modèle à la catégorie **Prop
 
 Place le modèle puis sélectionne-le dans la scène. Dans **Taille du prop**, règle l’échelle uniforme de 25 à 400 %. L’inspecteur affiche ses dimensions en mètres et le projet mémorise la taille de chaque placement.
 
-La **Caisse Kenney** incluse permet d’essayer le réglage sans importer de modèle. Le kit à transmettre à un autre joueur prépare la caisse seule ou une galerie qui réunit la caisse, le seau et le panneau directionnel. **Tester en jeu** dans l’inspecteur utilise le bac de développement local lorsqu’il est disponible. Les autres GLB importés nécessitent leur propre ressource native pour être chargés en jeu. [Guide du kit VODKA](Kit-Props-Custom-VODKA/README.md) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
+La **Caisse Kenney** incluse permet d’essayer le réglage sans importer de modèle. **Tester en jeu** dans l’inspecteur utilise le bac de développement local lorsqu’il est disponible. Le kit permet aussi de préparer une galerie avec la caisse, le seau et le panneau directionnel. [Guide du kit VODKA](Kit-Props-Custom-VODKA/README.md) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
+
+**Exporter jeu** crée un dossier contenant les placements du jeu (`mapping.rmp`), le lot personnalisé avec ses collisions (`props.rpfmod`), sa texture diffuse et le manifeste. Le lot comprend des props statiques opaques qui partagent la même texture diffuse et se trouvent à moins de 30 m du premier placement. Les collisions utilisent des volumes simplifiés. Le budget des ressources peut réduire le détail des maillages. Le Mapper signale les lots incompatibles avant de publier le dossier. Les ouvertures de façade s’exportent séparément.
+
+Clique sur **Lancer avec VODKA** après l’export. Le kit utilise le `vodka.exe` d’origine de VODKA 0.7.0 et les fichiers Xbox Series 1.0.2.1. Le premier lancement prépare les ressources dans un dossier séparé et demande environ 75 Gio libres. Le dossier exporté contient aussi **Jouer avec ce mapping.bat** pour rejouer. [Lancer un dossier exporté sur un autre PC](Kit-Props-Custom-VODKA/README.md#lancer-un-mapping-exporté).
 
 ## 1. Compiler le mappeur sous Windows x64
 
@@ -64,6 +68,7 @@ En cas d’erreur Vulkan au démarrage, lance `& '.\Lancer le mappeur compile.ba
 | Prévisualiser les props et préparer le catalogue 3D | Décompresse l’archive Windows x64 de ViceRPF **0.3.0** dans `tools/vicerpf/vicerpf-v0.3.0-windows-x64/`. Garde `vicerpf.exe` et `vicerpf_mods.dll` dans ce dossier. [ViceRPF 0.3.0](https://github.com/0x000NULL/vicerpf/releases/tag/v0.3.0) |
 | Préparer les calques de référence SixNG | Place `sixng.exe` de l’archive Windows x64 **0.49.0** dans `tools/sixng/`. Ouvre **Outils → SixNG : préparer une zone…**. [SixNG 0.49.0](https://github.com/holdmysocks/SixNG/releases/tag/v0.49.0) |
 | Exporter les ouvertures de façade | Place `facade-native.exe` du kit dans `tools/facade-native/target/release/` ou recompile-le avec les étapes ci-dessous. |
+| Exporter les props personnalisés | Place une version de `facade-native.exe` compilée avec `export-prop-bundle` et le `openrage-cli-facade.exe` du kit dans `tools/facade-native/target/release/`. Garde Godot 4.3 console dans `tools/godot/`. Pour jouer, ajoute les composants du kit VODKA. |
 
 Pour améliorer la recherche de props par nom sur une installation neuve, construis une fois l’index ViceRPF avec le même chemin `$jeu`. Ses données sont enregistrées dans `%LOCALAPPDATA%\vicerpf`.
 
