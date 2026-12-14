@@ -2,6 +2,7 @@ extends RefCounted
 
 const GAME_BUILD := "xbox-series-1.0.2.1"
 const MANIFEST := "manifest.json"
+const CURRENT := "exports/current-mapping.txt"
 const PropBundle = preload("res://scripts/prop_bundle.gd")
 
 static func run(root: String, source: String, parent: String, name: String, rows: PackedStringArray, data: Dictionary) -> Dictionary:
@@ -41,21 +42,33 @@ static func prepare(root: String, source: String, staging: String, name: String,
 	var notes := PackedStringArray()
 	var has_props: bool = not data.get("props", []).is_empty()
 	if has_props:
-		if not rows.is_empty(): return {"error": "Ce montage ne combine pas encore les props et les ouvertures de façade dans le même paquet."}
 		var prepared := PropBundle.prepare(root, source, staging, data)
 		if not str(prepared.error).is_empty(): return prepared
 		files[PropBundle.RESOURCE] = "RPF9OVL1"
 		files[PropBundle.DIFFUSE] = "PNG"
-		notes = prepared.notes
-		var batch := "@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%~dp0Lancer le mapping.ps1\" %*\r\nif errorlevel 1 pause\r\n"
-		if MapperDocument.write_atomic(staging.path_join("Jouer avec ce mapping.bat"), batch) != OK:
-			return {"error": "Impossible d’écrire le lanceur du mapping."}
+		notes.append_array(prepared.notes)
 	if not rows.is_empty():
 		var facade_file := MapperFacadeExport.MAPPING_FILE.get_file()
-		var native := prepare_facades(root, source, rows, staging.path_join(facade_file))
+		var facade_path := staging.path_join(facade_file)
+		var native := prepare_facades(root, source, rows, facade_path)
 		if not str(native.error).is_empty(): return native
+		if has_props:
+			var prop_path := staging.path_join(PropBundle.RESOURCE)
+			var combined := root.path_join("cache/mapper/jobs/combined-%d-%d.rpfmod" % [OS.get_process_id(), Time.get_ticks_usec()])
+			var merged := MapperFacadeExport.execute(root, PackedStringArray(["merge-resource-overlays", source.path_join("levels.rpf"), source.path_join("game_scarlett_master.exe"), facade_path, prop_path, combined]))
+			if merged.code != 0: return {"error": merged.message}
+			var copied := DirAccess.copy_absolute(combined, facade_path)
+			DirAccess.remove_absolute(combined)
+			if copied != OK or DirAccess.remove_absolute(prop_path) != OK:
+				return {"error": "Impossible de publier le paquet commun aux props et aux façades."}
+			files.erase(PropBundle.RESOURCE)
 		files[facade_file] = "RPF9OVL1"
-		notes = native.notes
+		notes.append_array(native.notes)
+
+	var launcher := root.path_join("scripts/launch-prop-mapping.ps1")
+	var batch := "@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%~dp0Lancer le mapping.ps1\" %*\r\nif errorlevel 1 pause\r\n"
+	if DirAccess.copy_absolute(launcher, staging.path_join(PropBundle.LAUNCH)) != OK or MapperDocument.write_atomic(staging.path_join("Jouer avec ce mapping.bat"), batch) != OK:
+		return {"error": "Impossible d’écrire le lanceur du mapping."}
 
 	var saved := MapperRuntimeExport.save_package(staging, data, name)
 	if saved.error != OK or saved.mirrors != OK:
@@ -75,9 +88,10 @@ static func prepare(root: String, source: String, staging: String, name: String,
 	var manifest := {"schema": 1, "gameBuild": GAME_BUILD, "files": entries}
 	if has_props: manifest.customProps = data.props
 	var runtime := {}
-	var executable := root.path_join("vodka.exe" if has_props else "vodka-tequesta-compact.exe")
+	var executable := root.path_join("vodka_original/vodka.exe")
+	if not FileAccess.file_exists(executable): executable = root.path_join("vodka.exe")
 	var loader := root.path_join("mods/MapLoader.asi")
-	if FileAccess.file_exists(executable): runtime["vodkaSha256" if has_props else "vodkaCompactSha256"] = FileAccess.get_sha256(executable)
+	if FileAccess.file_exists(executable): runtime.vodkaSha256 = FileAccess.get_sha256(executable)
 	if FileAccess.file_exists(loader): runtime.mapLoaderSha256 = FileAccess.get_sha256(loader)
 	if not runtime.is_empty(): manifest.runtime = runtime
 	manifest.release = "mapping-" + JSON.stringify(manifest).sha256_text().left(24)

@@ -14,16 +14,21 @@ param(
 . (Join-Path $PSScriptRoot 'Commun.ps1')
 $game = (Resolve-Path -LiteralPath $DossierJeu).Path.TrimEnd('\')
 $port = Assert-Vodka $Vodka
+$bundle = if ($PaquetMapping) { Lire-PaquetMapping $PaquetMapping }
+$withArchive = !$bundle -or [bool]$bundle.archive
+$withTexture = !$bundle -or $bundle.atlas
+if ($ArchivePreparee -and !$withArchive) { throw 'Ce mapping de placements utilise les archives du jeu directement.' }
 $title = Join-Path $game 'game_scarlett_master.exe'
 $rpf = Join-Path $game 'levels.rpf'
 $relativeTtp = 'data/ttdb/maps/ttdb_maps_1_7.ttpf'
 $texture = Join-Path $game $relativeTtp
-foreach ($file in @($title, $rpf, $texture)) { if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Fichier manquant - $file" } }
+foreach ($file in @($title, $rpf)) { if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Fichier manquant - $file" } }
+if ($withTexture -and !(Test-Path -LiteralPath $texture -PathType Leaf)) { throw "Fichier manquant - $texture" }
 Assert-Titre $title
 
 $repo = Split-Path -Parent $PSScriptRoot
-$native = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/facade-native.exe'), (Join-Path $repo 'tools/facade-native/target/release/facade-native.exe'))
-$openrage = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/openrage-cli-facade.exe'), (Join-Path $repo 'tools/facade-native/target/release/openrage-cli-facade.exe'))
+if ($withArchive) { $native = Resolve-Premier @((Join-Path $repo 'tools/facade-native/target/release/facade-native.exe'), (Join-Path $PSScriptRoot 'bin/facade-native.exe')) }
+if ($withTexture) { $openrage = Resolve-Premier @((Join-Path $repo 'tools/facade-native/target/release/openrage-cli-facade.exe'), (Join-Path $PSScriptRoot 'bin/openrage-cli-facade.exe')) }
 if ($PaquetMapping -and ($Galerie -or $Projet -or $PSBoundParameters.ContainsKey('Taille'))) { throw 'Le paquet contient déjà le maillage et les placements du projet.' }
 if ($Galerie -and ($Projet -or $PSBoundParameters.ContainsKey('Taille'))) { throw 'La galerie utilise les dimensions du pack Kenney. Utilise -Projet ou -Taille pour la caisse seule.' }
 
@@ -66,20 +71,13 @@ $build = Join-Path $out 'fabrication'
 $addon = Join-Path $out 'kenney.rpfmod'
 $placement = Join-Path $out 'mapping.rmp'
 if ($PaquetMapping) {
-    $bundle = (Resolve-Path -LiteralPath $PaquetMapping).Path
-    $manifest = Get-Content -Raw -LiteralPath (Join-Path $bundle 'manifest.json') | ConvertFrom-Json
-    if ($manifest.schema -ne 1 -or $manifest.gameBuild -ne 'xbox-series-1.0.2.1') { throw 'Paquet de mapping incompatible.' }
     $atlas = 'props-albedo.png'
-    $targets = @{ 'mapping.rmp' = $placement; 'props.rpfmod' = $addon; 'props-albedo.png' = (Join-Path $build $atlas) }
+    $targets = Chemins-PaquetPrepare $bundle $out
     foreach ($name in $targets.Keys) {
-        $entry = @($manifest.files | Where-Object name -eq $name)
-        if ($entry.Count -ne 1 -or $entry[0].sha256 -notmatch '^[0-9a-f]{64}$') { throw "Manifest incomplet - $name" }
-        $entryFile = Get-Item -LiteralPath (Join-Path $bundle $name)
-        if ($entryFile.PSIsContainer -or ($entryFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $entryFile.Length -ne $entry[0].size -or $entryFile.Length -gt 64MB) {
-            throw "Fichier invalide - $name"
-        }
-        [IO.File]::Copy($entryFile.FullName, $targets[$name], $false)
-        if ((Get-FileHash -LiteralPath $targets[$name]).Hash -ne $entry[0].sha256) { throw "Empreinte invalide - $name" }
+        $inputFile = Join-Path $bundle.folder $name
+        Assert-FichierMapping $inputFile $bundle.entries[$name]
+        [IO.File]::Copy($inputFile, $targets[$name], $false)
+        Assert-FichierMapping $targets[$name] $bundle.entries[$name]
     }
 } else {
 $node = (Get-Command node.exe -ErrorAction Stop).Source
@@ -114,14 +112,14 @@ foreach ($lod in 0..2) {
 }
 Invoke-Outil $native (@($exportCommand, $rpf, $title, $previous, $addon) + $exportArgs)
 }
-if ($VerificationSeule) { Write-Output "Paquet verifie : $addon"; return }
+if ($VerificationSeule) { Write-Output "Paquet verifie : $out"; return }
 
 $resources = Join-Path $out 'resources'
 $plugins = Join-Path $out 'modules'
 $profile = Join-Path $out 'profil'
 $vicehook = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/ViceHook.dll'), (Join-Path $repo 'mods/ViceHook.dll'))
 $loader = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/MapLoader.asi'), (Join-Path $repo 'mods/MapLoader.asi'))
-foreach ($path in @($resources, (Join-Path $plugins 'CustomMap'), $profile)) { [void][IO.Directory]::CreateDirectory($path) }
+foreach ($path in @((Join-Path $plugins 'CustomMap'), $profile)) { [void][IO.Directory]::CreateDirectory($path) }
 Copy-Item -LiteralPath $vicehook -Destination (Join-Path $plugins 'ViceHook.dll')
 Copy-Item -LiteralPath $loader -Destination (Join-Path $plugins 'MapLoader.asi')
 
@@ -153,28 +151,39 @@ function Link-Entries([string] $Source, [string] $Destination, [string[]] $Excep
     }
 }
 
-Link-Entries $game $resources @('levels.rpf', 'data')
-foreach ($directory in @('data', 'data/ttdb', 'data/ttdb/maps')) { [void][IO.Directory]::CreateDirectory((Join-Path $resources $directory)) }
-Link-Entries (Join-Path $game 'data') (Join-Path $resources 'data') @('ttdb')
-Link-Entries (Join-Path $game 'data/ttdb') (Join-Path $resources 'data/ttdb') @('maps')
-Link-Entries (Join-Path $game 'data/ttdb/maps') (Join-Path $resources 'data/ttdb/maps') @('ttdb_maps_1_7.ttpf')
-$localTexture = Join-Path $resources $relativeTtp
-Invoke-Outil $openrage @('texture', 'replace', $texture, 'hash_BF87340BA0DDC5E9', (Join-Path $build $atlas), '--out', $localTexture, '--resize', '--quality', 'high', '--filter', 'lanczos3', '--srgb')
-
-$localRpf = Join-Path $resources 'levels.rpf'
-if ($ArchivePreparee) {
-    $existing = (Resolve-Path -LiteralPath $ArchivePreparee).Path
-    Invoke-Outil $native @('verify-materialized-overlay', $rpf, $addon, $existing)
-    Invoke-Outil $native @('verify-rpf-tables', $rpf, $existing, $title)
-    Link-Resource $localRpf $existing $false
-} else {
-    Invoke-Outil $native @('materialize-resource-overlay', $rpf, $title, $addon, $localRpf)
-}
 $hashes = @{
-    addon = (Get-FileHash -LiteralPath $addon).Hash
-    texture = (Get-FileHash -LiteralPath $localTexture).Hash
+    mapping = (Get-FileHash -LiteralPath $placement).Hash
     hook = (Get-FileHash -LiteralPath (Join-Path $plugins 'ViceHook.dll')).Hash
     loader = (Get-FileHash -LiteralPath (Join-Path $plugins 'MapLoader.asi')).Hash
 }
-@{ schema = 1; jeu = $game; vodka = $port; native = $native; hashes = $hashes } | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $out 'essai.json') -Encoding UTF8
+if ($withArchive) {
+    [void][IO.Directory]::CreateDirectory($resources)
+    $except = @('levels.rpf')
+    if ($withTexture) { $except += 'data' }
+    Link-Entries $game $resources $except
+}
+if ($withTexture) {
+    foreach ($directory in @('data', 'data/ttdb', 'data/ttdb/maps')) { [void][IO.Directory]::CreateDirectory((Join-Path $resources $directory)) }
+    Link-Entries (Join-Path $game 'data') (Join-Path $resources 'data') @('ttdb')
+    Link-Entries (Join-Path $game 'data/ttdb') (Join-Path $resources 'data/ttdb') @('maps')
+    Link-Entries (Join-Path $game 'data/ttdb/maps') (Join-Path $resources 'data/ttdb/maps') @('ttdb_maps_1_7.ttpf')
+    $localTexture = Join-Path $resources $relativeTtp
+    Invoke-Outil $openrage @('texture', 'replace', $texture, 'hash_BF87340BA0DDC5E9', (Join-Path $build $atlas), '--out', $localTexture, '--resize', '--quality', 'high', '--filter', 'lanczos3', '--srgb')
+    $hashes.texture = (Get-FileHash -LiteralPath $localTexture).Hash
+}
+if ($withArchive) {
+    $localRpf = Join-Path $resources 'levels.rpf'
+    if ($ArchivePreparee) {
+        $existing = (Resolve-Path -LiteralPath $ArchivePreparee).Path
+        Invoke-Outil $native @('verify-materialized-overlay', $rpf, $addon, $existing)
+        Invoke-Outil $native @('verify-rpf-tables', $rpf, $existing, $title)
+        Link-Resource $localRpf $existing $false
+    } else {
+        Invoke-Outil $native @('materialize-resource-overlay', $rpf, $title, $addon, $localRpf)
+    }
+    $hashes.addon = (Get-FileHash -LiteralPath $addon).Hash
+}
+$receipt = @{ schema = 2; jeu = $game; vodka = $port; vodkaSha256 = (Get-FileHash -LiteralPath $port).Hash; native = $native; archive = $withArchive; albedo = $withTexture; hashes = $hashes }
+$receipt | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $out 'essai.tmp') -Encoding UTF8
+[IO.File]::Move((Join-Path $out 'essai.tmp'), (Join-Path $out 'essai.json'))
 Write-Output "Bac pret : $out"

@@ -90,6 +90,36 @@ impl Overlay {
 
     pub fn count(&self) -> usize { self.blocks.len() }
 
+    pub fn merge(mut self, other: Self) -> io::Result<Self> {
+        if self.archive_len != other.archive_len {
+            return Err(invalid("Les paquets ciblent des archives de tailles différentes"));
+        }
+        self.blocks.extend(other.blocks);
+        self.blocks.sort_unstable_by_key(|block| block.offset);
+        if self.blocks.windows(2).any(|pair| pair[0].end() > pair[1].offset) {
+            return Err(invalid("Les ressources de façade et de props modifient des blocs qui se chevauchent"));
+        }
+        let size = HEADER + 32 + self.blocks.iter().map(|block| RECORD + block.data.len()).sum::<usize>();
+        if self.blocks.len() > MAX_BLOCKS || size > MAX_BYTES {
+            return Err(invalid("Le paquet combiné dépasse les limites du format compact"));
+        }
+        Ok(self)
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&self.archive_len.to_le_bytes());
+        bytes.extend_from_slice(&(self.blocks.len() as u32).to_le_bytes());
+        for block in &self.blocks {
+            bytes.extend_from_slice(&block.offset.to_le_bytes());
+            bytes.extend_from_slice(&(block.data.len() as u32).to_le_bytes());
+            bytes.extend_from_slice(&block.original_hash);
+            bytes.extend_from_slice(&block.data);
+        }
+        bytes.extend_from_slice(blake3::hash(&bytes).as_bytes());
+        bytes
+    }
+
     pub fn verify_applied(&self, archive: &mut (impl Read + Seek)) -> io::Result<()> {
         if archive.seek(SeekFrom::End(0))? != self.archive_len {
             return Err(invalid("Patched RPF9 archive size differs from the addon"));
@@ -178,6 +208,23 @@ mod tests {
         assert!(overlay.verify_source(&mut io::Cursor::new(source)).is_err());
         patch[20] ^= 1;
         assert!(Overlay::decode(&patch).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn merges_disjoint_blocks_and_rejects_conflicts() -> io::Result<()> {
+        fn one(offset: u64) -> Overlay {
+            Overlay { archive_len: 64, blocks: vec![Block {
+                offset, original_hash: *blake3::hash(&[0; 3]).as_bytes(), data: Box::new(*b"abc"),
+            }] }
+        }
+        let combined = Overlay::decode(&one(30).merge(one(25))?.encode())?;
+        let mut source = [0; 64];
+        source[..4].copy_from_slice(b"9FPR");
+        combined.verify_source(&mut io::Cursor::new(source))?;
+        assert_eq!(combined.apply(0, &mut source), 6);
+        assert_eq!(&source[25..33], b"abc\0\0abc");
+        assert!(one(25).merge(one(27)).is_err());
         Ok(())
     }
 }

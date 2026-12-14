@@ -13,7 +13,7 @@ func check(ok: bool, message: String) -> void:
 
 func confirm_export(app: Node) -> void:
 	for child in app.ui.get_children():
-		if child is AcceptDialog and child.title == "Exporter vers un dossier":
+		if child is AcceptDialog and child.title in ["Exporter vers un dossier", "Exporter le mapping et ses ressources"]:
 			child.hide()
 			child.confirmed.emit()
 			break
@@ -42,6 +42,8 @@ func check_bundle(path: String, has_facades: bool) -> String:
 		"Placements use the current loader format")
 	check(FileAccess.file_exists(path.path_join("placements.txt"))
 		and FileAccess.file_exists(path.path_join("placements.json")), "Compatibility placements are included")
+	check(FileAccess.file_exists(path.path_join("Jouer avec ce mapping.bat"))
+		and FileAccess.file_exists(path.path_join("Lancer le mapping.ps1")), "Original VODKA launcher is included")
 	check(FileAccess.file_exists(path.path_join("mapping.rpfmod")) == has_facades, "Facade package is included only when requested")
 	if has_facades:
 		var native := FileAccess.open(path.path_join("mapping.rpfmod"), FileAccess.READ)

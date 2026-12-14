@@ -1517,25 +1517,24 @@ func export_game(destination: String = "") -> void:
 		show_export_result("Export refusé", str(data.error))
 		return
 	var prop_count: int = data.props.size()
-	if prop_count > 0:
-		if int(batch.count) > 0:
-			show_export_result("Export refusé", "Le montage des props et celui des ouvertures de façade demandent deux exports distincts.")
-			return
+	if prop_count > 0 or int(batch.count) > 0:
 		var folder := destination if portable else workspace + "/exports"
 		if DirAccess.make_dir_recursive_absolute(folder) != OK:
 			show_export_result("Export refusé", "Impossible de créer le dossier d’export.")
 			return
-		var dialog := make_dialog("Exporter le mapping avec ses props")
-		dialog.dialog_text = "%d placements natifs et %d props personnalisés. Les props sont préparés ensemble avec leur texture et leurs collisions. Au premier lancement, prévois environ 75 Gio pour la copie de ressources." % [data.placements.size(), prop_count]
+		var dialog := make_dialog("Exporter le mapping et ses ressources")
+		dialog.dialog_text = "%d placements natifs · %d props personnalisés · %d ouvertures\nLe premier lancement avec VODKA prépare une copie de ressources d’environ 75 Gio." % [data.placements.size(), prop_count, batch.count]
 		if not data.skipped.is_empty(): dialog.dialog_text += "\n\nÉléments réservés au projet\n" + "\n".join(data.skipped)
 		dialog.get_ok_button().text = "Exporter"
 		dialog.add_cancel_button("Annuler")
 		dialog.canceled.connect(dialog.queue_free)
-		dialog.confirmed.connect(start_folder_export.bind(folder, batch.rows, data.duplicate(true), doc.path.get_file().get_basename()))
+		dialog.confirmed.connect(start_folder_export.bind(folder, batch.rows, data.duplicate(true), doc.path.get_file().get_basename(), not portable))
 		dialog.popup_centered(Vector2i(610, 245))
 		return
 	var empty_export := int(data.count) == 0 and int(batch.count) == 0
-	var remove_facades := not portable and int(batch.count) == 0 and FacadeExport.active(workspace)
+	var current := workspace.path_join(FolderExport.CURRENT)
+	var active_resources := FileAccess.file_exists(current) and FileAccess.get_file_as_string(current).strip_edges() != "placements"
+	var remove_facades := not portable and (FacadeExport.active(workspace) or active_resources)
 	if not portable and empty_export and not remove_facades and not FileAccess.file_exists(out + "/" + MapperRuntimeExport.FILE) and not FileAccess.file_exists(out + "/placements.txt"):
 		status("Aucune opération compatible à exporter.")
 		if data.skipped.is_empty(): return
@@ -1551,9 +1550,6 @@ func export_game(destination: String = "") -> void:
 		confirm.dialog_text += "\nCet export vide retire la carte actuellement exportée."
 	elif remove_facades:
 		confirm.dialog_text += "\nLe paquet d’ouvertures du précédent export sera désactivé."
-	if int(batch.count) > 0:
-		confirm.dialog_text += "\n\n%d ouverture(s) à vérifier dans le maillage et la collision du jeu." % batch.count
-		if not portable: confirm.dialog_text += " Après l’export, relance avec « Jouer avec le mapping.bat »."
 	if not data.skipped.is_empty():
 		confirm.dialog_text += "\n\n%d élément(s) restent dans le projet JSON." % data.skipped.size()
 		for i in mini(9, data.skipped.size()):
@@ -1569,13 +1565,11 @@ func export_game(destination: String = "") -> void:
 	confirm.canceled.connect(confirm.queue_free)
 	if portable:
 		confirm.confirmed.connect(start_folder_export.bind(destination, batch.rows, data.duplicate(true), doc.path.get_file().get_basename()))
-	elif int(batch.count) > 0:
-		confirm.confirmed.connect(start_facade_export.bind(batch.rows, batch.count, data.duplicate(true), out, doc.path.get_file().get_basename()))
 	else:
 		confirm.confirmed.connect(func(): export_placements(data, out, remove_facades))
 	confirm.popup_centered(Vector2i(610, 300))
 
-func start_folder_export(destination: String, rows: PackedStringArray, data: Dictionary, project_name: String) -> void:
+func start_folder_export(destination: String, rows: PackedStringArray, data: Dictionary, project_name: String, activate_locally := false) -> void:
 	if facade_worker != null: return
 	facade_worker = Thread.new()
 	var started := facade_worker.start(FolderExport.run.bind(MapperPaths.root(), MapperPaths.game(), destination, project_name, rows, data))
@@ -1590,16 +1584,19 @@ func start_folder_export(destination: String, rows: PackedStringArray, data: Dic
 	if not str(result.error).is_empty():
 		show_export_result("Export vers le dossier refusé", result.error)
 		return
+	if activate_locally:
+		var active := MapperDocument.write_atomic(MapperPaths.root().path_join(FolderExport.CURRENT), str(result.path).get_file() + "\n")
+		if active != OK: result.notes.append("Le raccourci principal n’a pas pu être actualisé. Lance le mapping depuis ce dossier.")
 	status("Paquet exporté · " + str(result.path))
 	if shutting_down: return
 	var dialog := make_dialog("Paquet de mapping exporté")
 	dialog.dialog_text = str(result.path)
 	if not result.notes.is_empty(): dialog.dialog_text += "\n\n" + "\n".join(result.notes)
 	dialog.add_button("Ouvrir le dossier", true, "open_folder")
-	if result.get("props", false): dialog.add_button("Lancer avec VODKA", false, "launch_props")
+	dialog.add_button("Lancer avec VODKA", false, "launch_mapping")
 	dialog.custom_action.connect(func(action: StringName):
 		if action == &"open_folder": OS.shell_open(str(result.path))
-		if action == &"launch_props":
+		if action == &"launch_mapping":
 			var launch := str(result.path).path_join("Lancer le mapping.ps1")
 			if OS.create_process("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launch, "-DossierMapper", MapperPaths.root(), "-DossierJeu", MapperPaths.game()], true) < 0:
 				status("Impossible de démarrer le lanceur du mapping.")
@@ -1628,6 +1625,9 @@ func start_facade_export(rows: PackedStringArray, count: int, data: Dictionary, 
 		if saved.error != OK: message += "\nÉchec de l’export MapLoader : " + error_string(saved.error)
 		elif saved.mirrors != OK: message += "\nMapLoader exporté. Fichiers de compatibilité non actualisés."
 		else: message += "\n%d opération(s) MapLoader exportée(s)." % data.count
+	if result.installed:
+		var active := MapperDocument.write_atomic(MapperPaths.root().path_join(FolderExport.CURRENT), "placements\n")
+		if active != OK: message += "\nLe raccourci principal n’a pas pu être actualisé."
 	show_export_result("Export des façades prêt à jouer" if result.installed else "Export des façades à installer", message)
 
 func show_export_result(title: String, message: String) -> void:
@@ -1647,6 +1647,10 @@ func export_placements(data: Dictionary, out: String, remove_facades := false) -
 		if removed != OK:
 			show_export_result("Ouvertures précédentes encore actives", error_string(removed))
 			return
+	var current := MapperDocument.write_atomic(MapperPaths.root().path_join(FolderExport.CURRENT), "placements\n")
+	if current != OK:
+		show_export_result("Raccourci du mapping non actualisé", error_string(current))
+		return
 	if result.mirrors != OK:
 		status("Carte exportée · fichier de compatibilité non actualisé · " + error_string(result.mirrors))
 		return

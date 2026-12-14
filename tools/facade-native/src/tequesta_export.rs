@@ -322,19 +322,32 @@ pub(super) fn open_overlay(path: &Path) -> Result<overlay_format::Overlay> {
     Ok(overlay_format::Overlay::decode(&bytes)?)
 }
 
+fn validate_overlay(original: &mut fs::File, exe: &Path, overlay: &overlay_format::Overlay) -> Result<()> {
+    overlay.verify_source(original)?;
+    let keys = GtaViKeys::for_install_with(None, Some(exe))?.ok_or("Exécutable local incompatible avec l’archive")?;
+    for (start, end) in every_table_span(original, &keys)? {
+        if overlay.intersects(start, usize::try_from(end - start)?) {
+            return Err("L’add-on touche une table RPF9 signée".into());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn merge_overlays(source: &Path, exe: &Path, first: &Path, second: &Path, out: &Path) -> Result<()> {
+    let overlay = open_overlay(first)?.merge(open_overlay(second)?)?;
+    validate_overlay(&mut fs::File::open(source)?, exe, &overlay)?;
+    publish_compact(out, &overlay.encode())?;
+    println!("{} blocs de façade et de props vérifiés", overlay.count());
+    Ok(())
+}
+
 pub(super) fn materialize_overlay(source: &Path, exe: &Path, addon: &Path, out: &Path) -> Result<()> {
     if out.exists() {
         return Err("L’archive de destination existe déjà".into());
     }
     let overlay = open_overlay(addon)?;
-    let keys = GtaViKeys::for_install_with(None, Some(exe))?.ok_or("Exécutable local incompatible avec l’archive")?;
     let mut original = fs::File::open(source)?;
-    overlay.verify_source(&mut original)?;
-    for (start, end) in every_table_span(&mut original, &keys)? {
-        if overlay.intersects(start, usize::try_from(end - start)?) {
-            return Err("L’add-on touche une table RPF9 signée".into());
-        }
-    }
+    validate_overlay(&mut original, exe, &overlay)?;
     original.seek(SeekFrom::Start(0))?;
 
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
@@ -453,15 +466,20 @@ pub(super) fn write_compact(original: &mut fs::File, keys: &GtaViKeys, plans: &[
             return Err("Le mod compact ne restitue pas une ressource découpée".into());
         }
     }
+    publish_compact(out, &bytes)?;
+    println!("{} blocs vérifiés, mod de {} octets, tables RPF9 conservées", changes.len(), bytes.len());
+    Ok(())
+}
+
+fn publish_compact(out: &Path, bytes: &[u8]) -> Result<()> {
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
     let temp = out.with_extension(format!("rpfmod.{}-{nonce}.tmp", std::process::id()));
     let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
-    let written = file.write_all(&bytes).and_then(|_| file.sync_all());
+    let written = file.write_all(bytes).and_then(|_| file.sync_all());
     drop(file);
     let published = written.and_then(|_| fs::hard_link(&temp, out));
     let _ = fs::remove_file(temp);
     published?;
-    println!("{} blocs vérifiés, mod de {} octets, tables RPF9 conservées", changes.len(), bytes.len());
     Ok(())
 }
 

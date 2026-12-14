@@ -14,8 +14,7 @@ static func prepare(root: String, game: String, staging: String, data: Dictionar
 	var godot := root.path_join("tools/godot/Godot_v4.3-stable_win64_console.exe")
 	var title := game.path_join("game_scarlett_master.exe")
 	var archive := game.path_join("levels.rpf")
-	var launcher := root.path_join("scripts/launch-prop-mapping.ps1")
-	for path in [native, converter, godot, title, archive, launcher]:
+	for path in [native, converter, godot, title, archive]:
 		if not FileAccess.file_exists(path): return {"error": "Élément requis pour les props introuvable\n" + path}
 	var props: Array = data.props.duplicate(true)
 	if props.size() > 12: return {"error": "Le lot personnalisé dépasse la capacité de collision de cet export."}
@@ -40,9 +39,8 @@ static func prepare(root: String, game: String, staging: String, data: Dictionar
 			return {"error": "Impossible de créer le dossier de fabrication des props."}
 		var result := build(godot, native, converter, root, archive, title, plan)
 		if result.error.is_empty():
-			for source in [RESOURCE, DIFFUSE, LAUNCH]:
-				var input: String = attempt.path_join(source) if source != LAUNCH else launcher
-				if DirAccess.copy_absolute(input, staging.path_join(source)) != OK:
+			for source in [RESOURCE, DIFFUSE]:
+				if DirAccess.copy_absolute(attempt.path_join(source), staging.path_join(source)) != OK:
 					return {"error": "Impossible de copier les ressources du lot."}
 			var row := MapperRuntimeExport.spawn_text(DONOR_KEY, anchor, 0.0, 0, DONOR)
 			data.package += "A mapper_props %s\n" % row

@@ -531,6 +531,9 @@ fn run(args: &[String]) -> Result<()> {
         (Some("verify-materialized-overlay"), 4) => tequesta_export::verify_materialized_overlay(
             Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]),
         ),
+        (Some("merge-resource-overlays"), 6) => tequesta_export::merge_overlays(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), Path::new(&args[5]),
+        ),
         (Some("refresh-materialized-overlay"), 6) => tequesta_export::refresh_materialized_overlay(
             Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), Path::new(&args[5]),
         ),
@@ -586,6 +589,7 @@ fn run(args: &[String]) -> Result<()> {
             "  extract-kenney-box-donor <levels.rpf> <exécutable-local> <nouveau-drawable>",
             "  materialize-resource-overlay <rpf-original> <exécutable-local> <addon.rpfmod> <nouvelle-archive.rpf>",
             "  verify-materialized-overlay <rpf-original> <addon.rpfmod> <copie-locale.rpf>",
+            "  merge-resource-overlays <rpf-original> <exécutable-local> <premier.rpfmod> <second.rpfmod> <sortie.rpfmod>",
             "  refresh-materialized-overlay <rpf-original> <exécutable-local> <ancien-addon.rpfmod> <nouvel-addon.rpfmod> <copie-locale.rpf>",
             "  export-mapper-addon <rpf-original> <exécutable-local> <lot.tsv> <nouvel-addon.rpfmod>",
             "  export-mapper-rt-test <rpf-original> <exécutable-local> <lot.tsv> <addon-essai.rpfmod>",
