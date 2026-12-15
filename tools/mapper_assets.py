@@ -1,5 +1,5 @@
 """Local mapper assets. No dependencies; game files are read only."""
-import json, struct, pathlib, sys, subprocess, re, shutil, tempfile
+import json, os, struct, pathlib, sys, subprocess, re, shutil, tempfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 CACHE=ROOT/'cache'/'mapper'
 CACHE.mkdir(parents=True,exist_ok=True)
@@ -173,16 +173,37 @@ def catalogue_batch(job_dir):
             results[name] = {'error': str(error)}
     return results
 
-def joaat(name):
-    h=0
-    for b in name.lower().encode():
-        h=(h+b)&0xffffffff;h=(h+(h<<10))&0xffffffff;h^=h>>6
-    h=(h+(h<<3))&0xffffffff;h^=h>>11;return (h+(h<<15))&0xffffffff
+def jenkins_hash(data):
+    h = 0
+    for byte in data:
+        h = (h + byte) & 0xFFFFFFFF
+        h = (h + (h << 10)) & 0xFFFFFFFF
+        h ^= h >> 6
+    h = (h + (h << 3)) & 0xFFFFFFFF
+    h ^= h >> 11
+    return (h + (h << 15)) & 0xFFFFFFFF
 
-def read_world_cache():
-    import os
-    files=list((pathlib.Path(os.environ['LOCALAPPDATA'])/'openrage').glob('gta6-world-*.bin'))
-    if len(files)!=1:raise ValueError('Un cache spatial openRAGE unique est requis ; ouvrir la carte dans openRAGE au préalable.')
+
+def joaat(name):
+    return jenkins_hash(name.lower().encode())
+
+
+def read_world_cache(game=None):
+    cache = pathlib.Path(os.environ['LOCALAPPDATA']) / 'openrage'
+    if game:
+        canonical = str(pathlib.Path(game).resolve(strict=True))
+        # OpenRAGE hashes the Windows canonical path, including its extended prefix.
+        prefix = '\\\\?\\'
+        if not canonical.startswith(prefix):
+            canonical = prefix + ('UNC\\' + canonical[2:] if canonical.startswith('\\\\') else canonical)
+        cache_id = jenkins_hash(canonical.encode('utf-8'))
+        files = [cache / f'gta6-world-{cache_id:08x}.bin']
+        if not files[0].is_file():
+            raise ValueError(f'Cache spatial OpenRAGE absent pour ce jeu : {files[0]}')
+    else:
+        files = list(cache.glob('gta6-world-*.bin'))
+        if len(files) != 1:
+            raise ValueError('Indique le dossier du jeu pour sélectionner son cache spatial OpenRAGE.')
     b=files[0].read_bytes()
     if b[:8]!=b'ORG6MAP2':raise ValueError('Version du cache spatial inconnue')
     at=16
@@ -286,20 +307,60 @@ def prepare_region(game,x,y,job=None,existing=None):
 
 
 
-def bake_native(source,out,origin,cell):
-    exe=ROOT/'tools/godot/Godot_v4.3-stable_win64_console.exe'
-    args=[str(exe),'--path',str(ROOT/'gta6mapper'),'--rendering-method','gl_compatibility','--resolution','32x32','--position','-32000,-32000','--script','res://scripts/bake_world.gd','--',str(source),str(out),*map(str,origin),str(cell)]
-    r=subprocess.run(args,capture_output=True,encoding='utf-8',errors='replace',timeout=900,creationflags=0x08000000)
-    pathlib.Path(out).mkdir(parents=True,exist_ok=True)
-    (pathlib.Path(out)/'bake.log').write_text(r.stdout+'\n'+r.stderr,encoding='utf-8')
-    if r.returncode or not(pathlib.Path(out)/'manifest.json').exists():raise ValueError('Préparation native échouée : '+r.stderr[-1000:])
-    collision_args=[str(exe),'--path',str(ROOT/'gta6mapper'),'--rendering-method','gl_compatibility','--resolution','32x32','--position','-32000,-32000','--script','res://scripts/bake_collisions.gd','--',str(out)]
-    coll=subprocess.run(collision_args,capture_output=True,timeout=900,creationflags=0x08000000)
-    if coll.returncode:raise ValueError('Préparation des collisions échouée')
-    return json.loads((pathlib.Path(out)/'manifest.json').read_text())
-def prepare_world():
-    source=ROOT/'mapping_app/previews/farmap.glb'
-    j,unused=read_glb(source);maps,nodes=read_world_cache();origin=recover_origin(j,nodes)
+def bake_native(source, out, origin, cell):
+    project = ROOT / 'gta6mapper'
+    editor = ROOT / 'tools/godot/Godot_v4.3-stable_win64_console.exe'
+    release = ROOT / 'build/GTA6Mapper.exe'
+    if (project / 'project.godot').is_file() and editor.is_file():
+        launch = [str(editor), '--path', str(project)]
+    elif release.is_file() and release.with_suffix('.pck').is_file():
+        launch = [str(release), '--main-pack', str(release.with_suffix('.pck'))]
+    else:
+        raise ValueError('Moteur de préparation introuvable. Vérifie les fichiers GTA6Mapper.exe et GTA6Mapper.pck dans build/.')
+
+    launch += ['--rendering-method', 'gl_compatibility', '--resolution', '32x32',
+               '--position', '-32000,-32000']
+    out = pathlib.Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    for script, log_name, script_args in (
+        ('bake_world.gd', 'bake.log', [str(source), str(out), *map(str, origin), str(cell)]),
+        ('bake_collisions.gd', 'collisions.log', [out.as_posix()]),
+    ):
+        log = out / log_name
+        result = subprocess.run(
+            [*launch, '--log-file', str(log), '--script', f'res://scripts/{script}', '--', *script_args],
+            capture_output=True, encoding='utf-8', errors='replace', timeout=900, creationflags=0x08000000,
+        )
+        manifest = out / 'manifest.json'
+        if result.returncode or not manifest.is_file():
+            raise ValueError(f'La préparation de la carte a échoué. Consulte {log}.')
+    return json.loads(manifest.read_text(encoding='utf-8'))
+
+def prepare_world(game=None):
+    source = ROOT / 'mapping_app/previews/farmap.glb'
+    if not source.is_file():
+        game_dir = pathlib.Path(game) if game else None
+        if not game_dir or not (game_dir / 'levels.rpf').is_file():
+            raise ValueError('Sélectionne le dossier du jeu qui contient levels.rpf dans Outils → Paramètres.')
+        openrage = ROOT / 'tools/openrage/openrage-v0.8.0-windows-x86_64/openrage.exe'
+        if not openrage.is_file():
+            raise ValueError(f'Installe OpenRAGE 0.8.0 à cet emplacement : {openrage}')
+        source.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix='farmap-', dir=source.parent) as folder:
+            temporary_map = pathlib.Path(folder) / source.name
+            log = CACHE / 'openrage-world.log'
+            with log.open('wb') as output:
+                for arguments in (['index'], ['map', '-o', str(temporary_map)]):
+                    result = subprocess.run(
+                        [str(openrage), *arguments, '--game', str(game_dir)],
+                        stdout=output, stderr=subprocess.STDOUT, timeout=3600, creationflags=0x08000000,
+                    )
+                    if result.returncode:
+                        raise ValueError(f'Échec de la commande OpenRAGE {arguments[0]}. Consulte {log}.')
+            if not temporary_map.is_file():
+                raise ValueError(f'OpenRAGE n’a pas généré le fond de carte. Consulte {log}.')
+            temporary_map.replace(source)
+    j,unused=read_glb(source);maps,nodes=read_world_cache(game);origin=recover_origin(j,nodes)
     del j,unused,nodes
     (CACHE/'spatial.json').write_text(json.dumps(dict(version=1,files=maps),separators=(',',':')))
     (CACHE/'source_origin.json').write_text(json.dumps(dict(origin=origin,sourceBytes=source.stat().st_size)))
@@ -308,7 +369,19 @@ def prepare_world():
 if __name__=='__main__':
     cmd=sys.argv[1]
     if cmd=='world':
-        prepare_world()
+        game = sys.argv[2] if len(sys.argv) > 2 else None
+        result_path = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else None
+        try:
+            prepare_world(game)
+            result = {'ok': True}
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            result = {'ok': False, 'error': str(error)}
+        if result_path:
+            temporary_result = result_path.with_suffix('.tmp')
+            temporary_result.write_text(json.dumps(result), encoding='utf-8')
+            temporary_result.replace(result_path)
+        if not result['ok']:
+            sys.exit(result['error'])
     elif cmd=='region':
         game,x,y,job=sys.argv[2:6]
         try:result=prepare_region(game,float(x),float(y),job)

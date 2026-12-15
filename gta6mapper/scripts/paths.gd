@@ -20,5 +20,7 @@ static func game() -> String:
 static func python() -> String:
 	var cfg = ConfigFile.new()
 	cfg.load("user://settings.cfg")
-	return str(cfg.get_value("paths", "python", "python"))
+	var bundled = root() + "/tools/python/python.exe"
+	var fallback = bundled if FileAccess.file_exists(bundled) else "python"
+	return str(cfg.get_value("paths", "python", fallback))
 

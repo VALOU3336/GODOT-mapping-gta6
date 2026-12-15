@@ -94,6 +94,7 @@ var ui: Control
 var modal_open := false
 var shutting_down := false
 var map_process := -1
+var map_result_path := ""
 var measure_mode := false
 var measure_first = null
 var startup_restore: AcceptDialog
@@ -1282,9 +1283,15 @@ func _process(dt: float) -> void:
 		map_label.text = "  Carte · " + world.status() + (" | " + live_world.status() if live_world != null else "")
 		if map_process >= 0 and not OS.is_process_running(map_process):
 			map_process = -1
+			var result = JSON.parse_string(FileAccess.get_file_as_string(map_result_path)) if FileAccess.file_exists(map_result_path) else null
 			world._ready()
 			world.refresh()
-			status("Préparation carte terminée" if world.ready_manifest else "Échec de préparation : vérifiez Python et farmap.glb")
+			if result is Dictionary and not result.get("ok", false):
+				status(str(result.get("error", "La préparation de la carte a échoué.")))
+			elif result is Dictionary and world.ready_manifest:
+				status("Préparation de la carte terminée")
+			else:
+				status("La préparation a échoué. Vérifie le chemin de Python 3 dans Outils → Paramètres.")
 
 
 func selected_editable() -> Array:
@@ -1855,8 +1862,10 @@ func array_dialog() -> void:
 
 func prepare_world() -> void:
 	if map_process >= 0: status("Préparation carte déjà en cours"); return
-	map_process = OS.create_process(MapperPaths.python(), [MapperPaths.root() + "/tools/mapper_assets.py", "world"], false)
-	status("Découpage de farmap.glb en arrière-plan…" if map_process >= 0 else "Python introuvable : configurez son chemin")
+	map_result_path = MapperPaths.cache() + "/preparation-carte-%d.json" % OS.get_process_id()
+	if FileAccess.file_exists(map_result_path): DirAccess.remove_absolute(map_result_path)
+	map_process = OS.create_process(MapperPaths.python(), [MapperPaths.root() + "/tools/mapper_assets.py", "world", MapperPaths.game(), map_result_path], false)
+	status("Préparation du fond de carte en arrière-plan…" if map_process >= 0 else "Python 3 introuvable. Vérifie son chemin dans Outils → Paramètres.")
 
 func settings_dialog() -> void:
 	var d = make_dialog("Paramètres")
@@ -1985,15 +1994,18 @@ func diagnostics_dialog() -> void:
 	text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(text)
 	var lines = PackedStringArray(["Carte : " + world.status(), "Aperçus locaux : %d / %d" % [assets.index.size(), cat.total_models], "Modèles chargés : %d · conversions actives : %d" % [assets.scenes.size(), assets.jobs.size()], "Cache : " + MapperPaths.cache(), ""])
+	lines.append("Journaux locaux des tests en jeu")
+	var has_game_logs := false
 	for file in [MapperPaths.root() + "/mods/CustomMap/MapLoader.log", MapperPaths.root() + "/mods/CustomMap/spawn.log", MapperPaths.root() + "/mods/ViceHook.log"]:
+		if not FileAccess.file_exists(file): continue
+		has_game_logs = true
 		lines.append(file)
-		if FileAccess.file_exists(file):
-			var log = FileAccess.get_file_as_string(file)
-			var ok = log.count("-> 1")
-			var fail = log.count("-> 0") + log.count("not done")
-			lines.append("%d succès · %d échecs\n" % [ok, fail])
-			lines.append(log.right(6000))
-		else: lines.append("Fichier absent")
+		var log = FileAccess.get_file_as_string(file)
+		var ok = log.count("-> 1")
+		var fail = log.count("-> 0") + log.count("not done")
+		lines.append("%d succès · %d échecs\n" % [ok, fail])
+		lines.append(log.right(6000))
+	if not has_game_logs: lines.append("Aucun journal dans ce dossier. La préparation de la carte dans l’éditeur ne produit pas ces journaux.")
 	text.text = "\n".join(lines)
 	d.popup_centered()
 

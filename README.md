@@ -63,6 +63,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Compiler.ps1 -Tester
 
 Cette section sert à afficher la carte dans GTA6 Mapper pour éditer un projet. Pour jouer à un paquet déjà reçu, suis le [guide du nouveau PC](docs/26_GUIDE_EXPORT_VODKA.md#sur-un-nouveau-pc).
 
+Une installation fraîche affiche **Carte non préparée** et quelques aperçus locaux tant que le fond et les modèles n’ont pas été générés. Les journaux de jeu concernent les tests en mode Histoire.
+
+Avec le ZIP Windows 3.3.0 mis à jour, décompresse l’archive dans un dossier où tu peux écrire et ouvre **Lancer le Mapper.bat**. Dans **Outils → Paramètres**, renseigne le dossier de ton jeu Xbox Series 1.0.2.1, celui qui contient `levels.rpf`, puis valide. Choisis ensuite **Outils → Préparer la carte**. Le ZIP contient OpenRAGE et Python, utilisés pour générer le fond et ses secteurs en local. Au premier lancement, prévois quelques Gio libres ainsi que le temps de construire l’index. Attends **Préparation de la carte terminée** avant de fermer le Mapper.
+
+Les prérequis et commandes ci-dessous servent à préparer le fond depuis une copie des sources.
+
 | Prérequis | Où le mettre |
 | --- | --- |
 | Installation GTA VI Xbox Series **1.0.2.1** | Dans son dossier habituel, en lecture seule. Le dossier contient `game_scarlett_master.exe`, `levels.rpf` et les autres archives du jeu. |
@@ -78,14 +84,14 @@ $openrage = '.\tools\openrage\openrage-v0.8.0-windows-x86_64\openrage.exe'
 New-Item -ItemType Directory -Force '.\mapping_app\previews' | Out-Null
 & $openrage index --game $jeu
 & $openrage map --game $jeu -o '.\mapping_app\previews\farmap.glb'
-python '.\tools\mapper_assets.py' world
+python '.\tools\mapper_assets.py' world $jeu
 ```
 
 OpenRAGE indexe ton installation et exporte le fond de carte `mapping_app/previews/farmap.glb`. Il conserve son index et le cache spatial `gta6-world-*.bin` dans `%LOCALAPPDATA%\openrage`. Le script Python découpe ce fond en secteurs et prépare leurs collisions sous `cache/mapper/world/native/`.
 
 Quand `cache/mapper/world/native/manifest.json` existe, ouvre `Lancer le mappeur compile.bat`. Dans **Outils → Paramètres**, renseigne le dossier exact du jeu et `python` ou le chemin complet de `python.exe`. Le compteur **Carte** sous la vue 3D indique les secteurs chargés. Pour préparer un quartier plus précis, cadre-le et clique sur **Détail ici**.
 
-Si le script signale qu’il a besoin d’un cache spatial unique, vérifie que `%LOCALAPPDATA%\openrage` contient le `gta6-world-*.bin` produit pour ce jeu. Si tu as plusieurs fichiers de ce type, déplace les autres hors de ce dossier le temps de préparer la carte. Si tu déplaces le dossier du mappeur, régénère ses secteurs depuis le nouveau chemin.
+Le cache spatial est choisi d’après le dossier exact du jeu. Si tu déplaces le dossier du Mapper, prépare ses secteurs depuis le nouveau chemin.
 
 En cas d’erreur Vulkan au démarrage, lance `& '.\Lancer le mappeur compile.bat' --compatibilite` depuis PowerShell pour utiliser OpenGL.
 
