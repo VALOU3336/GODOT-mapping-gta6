@@ -58,11 +58,11 @@ Ajoute `-DemarrageAutomatique` à l’appel de `scripts/launch-prop-mapping.ps1`
 
 - **VODKA** · Garde ton installation d’origine à son emplacement habituel. Utilise une version acceptée par le kit, par exemple la version officielle **0.7.0**. Teste le mode Histoire une fois, puis ferme le jeu. Repère le fichier `vodka.exe`.
 - **Jeu** · Repère le dossier de ton jeu **Xbox Series 1.0.2.1** qui contient `game_scarlett_master.exe` et `levels.rpf`.
-- **Kit** · Place le dossier `Kit-Props-Custom-VODKA` complet où tu veux, par exemple dans `D:\GTA6Mapper`. Le kit suffit pour jouer à un mapping déjà exporté. Pour un export avec `stream/`, utilise la version du kit qui contient `bin/stream/`. Si tu as téléchargé les sources seules, demande le kit complet à l’auteur du mapping.
+- **Kit** · Place le dossier `Kit-Props-Custom-VODKA` complet où tu veux, par exemple dans `D:\GTA6Mapper`. Le kit suffit pour jouer à un mapping déjà exporté. Pour un export avec `stream/`, utilise la version du kit qui contient `bin/stream/`. Décompresse le ZIP du kit en entier pour conserver son dossier exemple et tous les outils. [Télécharger le ZIP du kit 3.3.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.0/Kit-Props-Custom-VODKA-3.3.0.zip)
 
 ### 2. Lance le mapping reçu
 
-1. Décompresse `Mon mapping - Export` où tu veux, en dehors du dossier du jeu. Ouvre-le dans l’Explorateur, clique dans la barre d’adresse, tape `powershell` puis appuie sur **Entrée**.
+1. Décompresse `Mon mapping - Export` où tu veux, en dehors du dossier du jeu. Pour essayer l’exemple du kit, utilise à la place le dossier `Exemple Kenney - Export`. Ouvre le dossier d’export dans l’Explorateur, clique dans la barre d’adresse, tape `powershell` puis appuie sur **Entrée**.
 2. Copie la commande ci-dessous dans PowerShell. Remplace les trois chemins par ceux de ton PC, en gardant les guillemets. Appuie sur **Entrée**.
 
 ```powershell
