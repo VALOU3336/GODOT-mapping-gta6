@@ -2,6 +2,8 @@
 
 **GTA6 Mapper · VODKA d’origine · Mode Histoire**
 
+Pour créer un mapping, télécharge **GTA6 Mapper pour Windows**. Si tu as seulement reçu un mapping, télécharge le **Kit Props Custom pour VODKA**. Le ZIP du kit contient le guide et un exemple à essayer avec ta propre installation de VODKA. [Téléchargements 3.3.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.3.0)
+
 ## Sur le PC qui crée le mapping
 
 1. Ouvre et enregistre ton projet dans le Mapper. Au besoin, vérifie le chemin du jeu dans **Outils → Paramètres… → Installation du jeu**.

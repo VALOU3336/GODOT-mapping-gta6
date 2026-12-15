@@ -2,6 +2,13 @@
 
 Sources de **GTA6 Mapper 3.3.0**, l’éditeur Godot de mappings pour GTA VI. L’éditeur permet de placer des props, de modifier des éléments existants et d’exporter les placements et les ouvertures compatibles vers un dossier.
 
+## Télécharger la version 3.3.0
+
+- **GTA6 Mapper pour Windows** · Décompresse le ZIP et ouvre **Lancer le Mapper.bat**.
+- **Kit Props Custom pour VODKA** · Décompresse le ZIP entier. Il contient le dossier `bin/`, le guide et un mapping d’exemple à essayer avec ton VODKA d’origine.
+
+[Ouvrir les téléchargements de la version 3.3.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.3.0)
+
 ## Exporter ou jouer sur un nouveau PC
 
 - **Tu crées le mapping** · Dans le Mapper, utilise **Projet → Exporter vers un dossier…** et partage le dossier `Mon mapping - Export` entier. [Guide d’export](docs/26_GUIDE_EXPORT_VODKA.md#sur-le-pc-qui-crée-le-mapping)
@@ -14,7 +21,7 @@ Sources de **GTA6 Mapper 3.3.0**, l’éditeur Godot de mappings pour GTA VI. L�
 | Emplacement | Contenu |
 | --- | --- |
 | [`docs/`](docs/) | Le guide d’export et de premier lancement, avec les captures. |
-| [`Kit-Props-Custom-VODKA/`](Kit-Props-Custom-VODKA/) | Les scripts de préparation et de lancement. Le dossier `bin/` vient du kit complet partagé par le mainteneur. |
+| [`Kit-Props-Custom-VODKA/`](Kit-Props-Custom-VODKA/) | Les scripts de préparation et de lancement. Le dossier `bin/` est inclus dans le ZIP du kit sur GitHub Releases. |
 | [`gta6mapper/`](gta6mapper/) | Le projet Godot. Ouvre `project.godot` pour modifier l’éditeur. |
 | [`scripts/`](scripts/) et [`tools/facade-native/`](tools/facade-native/) | Le lanceur que le Mapper ajoute à l’export et les sources de l’outil qui prépare les ressources. |
 | `build/` | L’exécutable du Mapper et son fichier `.pck` après compilation. `build/Prop-Mapping-Runtime/` reçoit les ressources préparées pour le jeu. |
