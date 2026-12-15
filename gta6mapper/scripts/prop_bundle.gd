@@ -8,11 +8,11 @@ const DONOR_KEY := "7093332492623251408"
 const COLLISION_SLOTS := 12
 
 static func prepare(root: String, game: String, staging: String, data: Dictionary) -> Dictionary:
-	if data.placements.any(func(item): return item.model == DONOR):
-		return {"error": "Le modèle manche à air est réservé au lot de props de cet export."}
+	if data.stock_dependencies.has(DONOR) or data.stock_dependencies.has(DONOR_KEY):
+		return {"error": "Le modèle manche à air est déjà utilisé par un placement ou une modification du décor de cet export."}
 	var native := tool(root, "facade-native.exe")
 	var converter := tool(root, "openrage-cli-facade.exe")
-	var godot := root.path_join("tools/godot/Godot_v4.3-stable_win64_console.exe")
+	var godot := baker(root)
 	var title := game.path_join("game_scarlett_master.exe")
 	var archive := game.path_join("levels.rpf")
 	for path in [native, converter, godot, title, archive]:
@@ -64,9 +64,23 @@ static func prepare(root: String, game: String, staging: String, data: Dictionar
 		if not result.retry: break
 	return {"error": failure + "\nJournal de préparation\n" + job}
 
-static func tool(root: String, name: String) -> String:
-	var local := root.path_join("tools/facade-native/target/debug").path_join(name)
-	return local if FileAccess.file_exists(local) else root.path_join("tools/facade-native/target/release").path_join(name)
+static func tool(root: String, name: String, release_first := false) -> String:
+	var debug := root.path_join("tools/facade-native/target/debug").path_join(name)
+	var release := root.path_join("tools/facade-native/target/release").path_join(name)
+	var candidates := [release, debug] if release_first else [debug, release]
+	candidates.append(root.path_join("Kit-Props-Custom-VODKA/bin").path_join(name))
+	for path: String in candidates:
+		if FileAccess.file_exists(path): return path
+	return candidates[0]
+
+static func baker(root: String) -> String:
+	return root.path_join("tools/godot/Godot_v4.3-stable_win64_console.exe") if OS.has_feature("editor") else OS.get_executable_path()
+
+static func bake_args(root: String, plan: String) -> PackedStringArray:
+	var args := PackedStringArray(["--headless"])
+	if OS.has_feature("editor"): args.append_array(["--path", root.path_join("gta6mapper")])
+	args.append_array(["--script", "res://scripts/bake_prop_bundle.gd", "--", plan])
+	return args
 
 static func command(log: String, program: String, args: PackedStringArray) -> Dictionary:
 	var output := []
@@ -77,7 +91,7 @@ static func command(log: String, program: String, args: PackedStringArray) -> Di
 
 static func build(godot: String, native: String, converter: String, root: String, archive: String, title: String, plan: String, failed_meshes: Dictionary) -> Dictionary:
 	var work := plan.get_base_dir()
-	var baked := command(work.path_join("mesh.log"), godot, ["--headless", "--path", root.path_join("gta6mapper"), "--script", "res://scripts/bake_prop_bundle.gd", "--", plan])
+	var baked := command(work.path_join("mesh.log"), godot, bake_args(root, plan))
 	var report := work.path_join("mesh-result.json")
 	var body = JSON.parse_string(FileAccess.get_file_as_string(report)) if FileAccess.file_exists(report) else null
 	if baked.code != 0:

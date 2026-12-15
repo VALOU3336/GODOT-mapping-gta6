@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string] $PaquetMapping,
     [string] $DossierMapper,
@@ -12,6 +12,7 @@ param(
     [switch] $MappingCourant,
     [switch] $AvecRayTracing,
     [switch] $SansRayTracing,
+    [switch] $DemarrageAutomatique,
     [switch] $VerificationSeule
 )
 
@@ -34,14 +35,21 @@ if (!(Test-Path -LiteralPath $prepare -PathType Leaf) -or !(Test-Path -LiteralPa
 }
 . (Join-Path $kit 'Commun.ps1')
 
+$configPath = Join-Path $env:APPDATA 'app.skuza.vodka/launcher-config.json'
+$launcher = if (Test-Path -LiteralPath $configPath -PathType Leaf) { Get-Content -Raw -Encoding UTF8 -LiteralPath $configPath | ConvertFrom-Json }
 if ($Port -and $Vodka) { throw 'Choisis un seul chemin vers VODKA.' }
 if ($Port) { $Vodka = $Port }
 if (!$Vodka) { $Vodka = $env:GTA6_VODKA_EXE }
-if (!$Vodka) { $Vodka = Resolve-Premier @((Join-Path $root 'vodka_original/vodka.exe'), (Join-Path $root 'vodka.exe')) }
+if (!$Vodka -and $launcher.paths.larpExe) {
+    try { $Vodka = Assert-Vodka $launcher.paths.larpExe } catch { $Vodka = $null }
+}
+if (!$Vodka) {
+    if ($VerificationSeule) { throw 'Indique le chemin du port original avec -Vodka ou GTA6_VODKA_EXE.' }
+    $Vodka = (Read-Host "Chemin complet vers ton vodka.exe d’origine").Trim().Trim('"')
+}
+if (!$Vodka) { throw 'Le chemin vers vodka.exe est requis.' }
 $selectedPort = Assert-Vodka $Vodka
 $portHash = (Get-FileHash -LiteralPath $selectedPort).Hash
-$configPath = Join-Path $env:APPDATA 'app.skuza.vodka/launcher-config.json'
-$launcher = if (Test-Path -LiteralPath $configPath -PathType Leaf) { Get-Content -Raw -Encoding UTF8 -LiteralPath $configPath | ConvertFrom-Json }
 if (!$DossierJeu -and $launcher) { $DossierJeu = $launcher.paths.gameDir }
 
 function Export-LegacyMapping([string] $Placement, [string] $Overlay) {
@@ -113,11 +121,59 @@ if ($MappingCourant -and (!$PaquetMapping -or (Test-Path -LiteralPath $PaquetMap
 if (!$PaquetMapping) { $PaquetMapping = $PSScriptRoot }
 $bundle = Lire-PaquetMapping $PaquetMapping
 foreach ($name in $bundle.entries.Keys) { Assert-FichierMapping (Join-Path $bundle.folder $name) $bundle.entries[$name] }
+if ($bundle.stream) {
+    if ($ArchivePreparee -or $PlacementsMapping) {
+        throw 'Le paquet de streaming utilise ses propres placements et les archives du jeu.'
+    }
+    if (!$DossierJeu) {
+        if ($VerificationSeule) { throw 'Indique le dossier Xbox Series 1.0.2.1 avec -DossierJeu.' }
+        $DossierJeu = Read-Host 'Dossier de GTA VI Xbox Series 1.0.2.1'
+    }
+    $game = (Resolve-Path -LiteralPath $DossierJeu).Path.TrimEnd('\')
+    if (!$DossierEssai) {
+        $DossierEssai = Join-Path $root ("build/Prop-Mapping-Runtime/" + $bundle.manifest.release + "-" + $portHash.Substring(0, 12).ToLowerInvariant())
+    }
+    $receipt = Join-Path $DossierEssai 'essai.json'
+    if (!(Test-Path -LiteralPath $receipt -PathType Leaf)) {
+        $DossierEssai = Nouveau-BacStreaming $bundle $game $selectedPort $DossierEssai
+    }
+    $prepared = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $DossierEssai 'essai.json') | ConvertFrom-Json
+    if ($prepared.schema -ne 4 -or $prepared.release -cne $bundle.manifest.release -or
+        $prepared.portOriginal -ine $selectedPort -or $prepared.jeu -ine $game) {
+        throw 'Ce bac correspond a un autre export, port ou dossier du jeu.'
+    }
+    $preparedEntries = Lire-EntreesStreaming $prepared.streamFiles
+    if ($preparedEntries.Count -ne $bundle.entries.Count) { throw 'Le contenu du bac a change.' }
+    foreach ($name in $bundle.entries.Keys) {
+        if (!$preparedEntries.ContainsKey($name) -or $preparedEntries[$name].sha256 -ine $bundle.entries[$name].sha256 -or
+            $preparedEntries[$name].size -ne $bundle.entries[$name].size) { throw "Ressource de test invalide - $name" }
+    }
+    $run = @{ DossierEssai = $DossierEssai; VerificationSeule = $VerificationSeule
+        AvecRayTracing = ($AvecRayTracing -and !$SansRayTracing); DemarrageAutomatique = $DemarrageAutomatique }
+    if ($ProfilSource) { $run.ProfilSource = $ProfilSource }
+    $cache = $launcher.paths.cacheDir
+    if ($cache -and (Test-Path -LiteralPath $cache -PathType Container)) { $run.CacheVodka = $cache }
+    & $launch @run
+    return
+}
+
 
 if (!$DossierEssai) {
     $trials = Join-Path $root 'build/Prop-Mapping-Runtime'
     [void][IO.Directory]::CreateDirectory($trials)
-    $DossierEssai = Join-Path $trials ($bundle.manifest.release + '-' + $portHash.Substring(0, 12).ToLowerInvariant())
+    $name = $bundle.manifest.release + '-' + $portHash.Substring(0, 12).ToLowerInvariant()
+    if ($DossierJeu -and $bundle.textures.Count) {
+        $gamePath = (Resolve-Path -LiteralPath $DossierJeu).Path.TrimEnd('\')
+        $identity = @($bundle.manifest.gameBuild, $gamePath.ToLowerInvariant(), $selectedPort.ToLowerInvariant(), $portHash)
+        $identity += @($bundle.entries.Keys | Where-Object { $_ -cne 'mapping.rmp' } | Sort-Object | ForEach-Object {
+            "$_ $($bundle.entries[$_].sha256.ToLowerInvariant())"
+        })
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        try { $identityHash = [BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes(($identity -join "`n")))).Replace('-', '').ToLowerInvariant() }
+        finally { $hasher.Dispose() }
+        $name = 'ressources-' + $identityHash.Substring(0, 32)
+    }
+    $DossierEssai = Join-Path $trials $name
 }
 $receipt = Join-Path $DossierEssai 'essai.json'
 if (!(Test-Path -LiteralPath $receipt -PathType Leaf)) {
@@ -129,17 +185,65 @@ if (!(Test-Path -LiteralPath $receipt -PathType Leaf)) {
     if ($ArchivePreparee) { $prep.ArchivePreparee = $ArchivePreparee }
     & $prepare @prep
 }
+$DossierEssai = (Resolve-Path -LiteralPath $DossierEssai).Path
 $prepared = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $DossierEssai 'essai.json') | ConvertFrom-Json
 if ($prepared.vodka -ne $selectedPort) { throw 'Ce bac a ete prepare avec un autre executable VODKA.' }
 if ($DossierJeu -and $prepared.jeu -ne (Resolve-Path -LiteralPath $DossierJeu).Path.TrimEnd('\')) { throw 'Ce bac a ete prepare depuis une autre installation du jeu.' }
 $preparedArchive = $prepared.schema -eq 1 -or $prepared.archive -eq $true
 $preparedAtlas = $prepared.schema -eq 1 -or $prepared.albedo -eq $true
 if ($preparedArchive -ne [bool]$bundle.archive -or $preparedAtlas -ne $bundle.atlas) { throw 'Ce bac ne correspond pas aux ressources du mapping.' }
+$expectedStores = @($bundle.textures.Values | ForEach-Object { $_.store } | Select-Object -Unique)
+$preparedStores = @()
+if ($prepared.textureStores) { $preparedStores = @($prepared.textureStores.PSObject.Properties.Name) }
+if ($expectedStores.Count -ne $preparedStores.Count -or @($expectedStores | Where-Object { $_ -notin $preparedStores }).Count -ne 0) {
+    throw 'Ce bac ne correspond pas aux dépendances de textures du mapping.'
+}
 $preparedFiles = Chemins-PaquetPrepare $bundle $DossierEssai
-foreach ($name in $preparedFiles.Keys) {
+foreach ($name in $preparedFiles.Keys | Where-Object { $_ -cne 'mapping.rmp' }) {
     Assert-FichierMapping $preparedFiles[$name] $bundle.entries[$name]
 }
-$run = @{ DossierEssai = $DossierEssai; VerificationSeule = $VerificationSeule; AvecRayTracing = ($AvecRayTracing -and !$SansRayTracing) }
+$mappingEntry = $bundle.entries['mapping.rmp']
+$mappingSource = $preparedFiles['mapping.rmp']
+$revision = ''
+if ($bundle.textures.Count -and $mappingEntry.sha256 -ne $prepared.hashes.mapping) {
+    $mappingSource = Join-Path $bundle.folder 'mapping.rmp'
+    if (!$VerificationSeule) {
+        $gameRoot = $prepared.jeu.TrimEnd('\')
+        if ($DossierEssai.Equals($gameRoot, 'OrdinalIgnoreCase') -or $DossierEssai.StartsWith($gameRoot + '\', 'OrdinalIgnoreCase')) {
+            throw 'Le dossier du test doit être en dehors du dossier du jeu.'
+        }
+        $ancestor = Get-Item -LiteralPath $DossierEssai
+        while ($ancestor) {
+            if ($ancestor.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Les révisions doivent être conservées hors des liens et jonctions.' }
+            $ancestor = $ancestor.Parent
+        }
+        $revision = $mappingEntry.sha256.ToLowerInvariant()
+        $revisions = Join-Path $DossierEssai 'revisions-placements'
+        [void][IO.Directory]::CreateDirectory($revisions)
+        if ((Get-Item -LiteralPath $revisions).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw 'Dossier des révisions de placements invalide.'
+        }
+        $snapshot = Join-Path $revisions "$revision.rmp"
+        if (!(Test-Path -LiteralPath $snapshot)) {
+            $pending = Join-Path $revisions ([Guid]::NewGuid().ToString('N') + '.pending')
+            try {
+                [IO.File]::Copy($mappingSource, $pending)
+                Assert-FichierMapping $pending $mappingEntry
+                try { [IO.File]::Move($pending, $snapshot) }
+                catch [IO.IOException] { if (!(Test-Path -LiteralPath $snapshot -PathType Leaf)) { throw } }
+            } finally { [IO.File]::Delete($pending) }
+        }
+        $mappingSource = $snapshot
+    }
+}
+Assert-FichierMapping $mappingSource $mappingEntry
+if ($bundle.textures.Count) {
+    Invoke-Outil (Resolve-OutilRpf) @('verify-prop-bindings', (Join-Path $prepared.jeu 'levels.rpf'),
+        (Join-Path $prepared.jeu 'game_scarlett_master.exe'), $preparedFiles[$bundle.archive], $mappingSource)
+}
+$run = @{ DossierEssai = $DossierEssai; VerificationSeule = $VerificationSeule; AvecRayTracing = ($AvecRayTracing -and !$SansRayTracing); ChargeurDuKit = $true }
+if ($DemarrageAutomatique) { $run.DemarrageAutomatique = $true }
+if ($revision) { $run.EmpreinteRevisionPlacements = $revision }
 if ($ProfilSource) { $run.ProfilSource = $ProfilSource }
 if ($livePlacements) { $run.PlacementsEnDirect = $livePlacements }
 $cache = $launcher.paths.cacheDir

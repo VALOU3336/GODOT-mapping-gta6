@@ -5,8 +5,10 @@ const MANIFEST := "manifest.json"
 const CURRENT := "exports/current-mapping.txt"
 const PropBundle = preload("res://scripts/prop_bundle.gd")
 const PropModels = preload("res://scripts/prop_model_bundle.gd")
+const StreamProps = preload("res://scripts/prop_stream_export.gd")
+const StreamReuse = preload("res://scripts/prop_stream_reuse.gd")
 
-static func run(root: String, source: String, parent: String, name: String, rows: PackedStringArray, data: Dictionary) -> Dictionary:
+static func run(root: String, source: String, parent: String, name: String, rows: PackedStringArray, data: Dictionary, use_stream_facades := false) -> Dictionary:
 	var directory := DirAccess.open(parent)
 	if directory == null: return {"error": "Le dossier choisi est inaccessible."}
 	var destination := directory.get_current_dir().simplify_path()
@@ -18,7 +20,7 @@ static func run(root: String, source: String, parent: String, name: String, rows
 	var staging := destination.path_join(".gta6-export-%d-%d.tmp" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var created := DirAccess.make_dir_absolute(staging)
 	if created != OK: return {"error": "Création du dossier d’export impossible. " + error_string(created)}
-	var bundle := prepare(root, source, staging, name, rows, data.duplicate(true))
+	var bundle := prepare(root, source, staging, name, rows, data.duplicate(true), use_stream_facades)
 	if not str(bundle.error).is_empty():
 		discard_staging(staging)
 		return bundle
@@ -35,21 +37,53 @@ static func run(root: String, source: String, parent: String, name: String, rows
 	if moved != OK:
 		discard_staging(staging)
 		return {"error": "Publication du dossier impossible. " + error_string(moved)}
+	var stream_cache: Dictionary = bundle.get("streamCache", {})
+	if not stream_cache.is_empty():
+		StreamReuse.remember(root, folder, stream_cache.recipe, stream_cache.assets)
+	bundle.erase("streamCache")
 	bundle.path = folder
 	return bundle
 
-static func prepare(root: String, source: String, staging: String, name: String, rows: PackedStringArray, data: Dictionary) -> Dictionary:
+static func prepare(root: String, source: String, staging: String, name: String, rows: PackedStringArray, data: Dictionary, use_stream_facades := false) -> Dictionary:
 	var files := {MapperRuntimeExport.FILE: MapperRuntimeExport.HEADER}
 	var notes := PackedStringArray()
+	var textures := []
+	var stream_cache := {}
 	var has_props: bool = not data.get("props", []).is_empty()
+	var stream_facades := not rows.is_empty() and (use_stream_facades or OS.get_environment("GTA6_MAPPER_STREAM_FACADES") == "1")
+	var stream_props := has_props and (rows.is_empty() or stream_facades)
+	var streaming := stream_props or stream_facades
+	var stock_files := 0
+	var facade_notes := PackedStringArray()
+	if stream_facades:
+		if DirAccess.make_dir_absolute(staging.path_join("stream")) != OK:
+			return {"error": "Impossible de créer le dossier des ressources streamées."}
+		var stock := staging.path_join("stream/stock")
+		var native := MapperFacadeExport.prepare_stream(root, source, rows, stock, StreamProps.native_tool(root))
+		if native.code != 0: return {"error": native.message}
+		facade_notes = native.notes
+		for filename in DirAccess.get_files_at(stock):
+			var format := "STOCK-FACADES1" if filename == "facades.txt" else "RSC8-STOCK-" + filename.get_extension().to_upper()
+			files["stream/stock/" + filename] = format
+			stock_files += int(format != "STOCK-FACADES1")
+		if not has_props:
+			data.package = PropModels.VERSION + str(data.package).substr(MapperRuntimeExport.HEADER.length())
+			files[MapperRuntimeExport.FILE] = PropModels.VERSION
 	if has_props:
-		var prepared := PropModels.prepare(root, source, staging, data)
+		var prepared := StreamProps.prepare(root, source, staging, data, stock_files) if stream_props else PropModels.prepare(root, source, staging, data)
 		if not str(prepared.error).is_empty(): return prepared
 		files[MapperRuntimeExport.FILE] = data.get("mapping_format", MapperRuntimeExport.HEADER)
-		files[PropBundle.RESOURCE] = "RPF9OVL1"
-		files[PropBundle.DIFFUSE] = "PNG"
+		if stream_props:
+			files.merge(prepared.resources)
+			stream_cache = prepared.reuse
+		else:
+			files[PropBundle.RESOURCE] = "RPF9OVL1"
+			textures = prepared.get("textures", [])
+			if textures.is_empty(): files[PropBundle.DIFFUSE] = "PNG"
+			for texture in textures: files[texture.file] = "PNG"
 		notes.append_array(prepared.notes)
-	if not rows.is_empty():
+	notes.append_array(facade_notes)
+	if not stream_facades and not rows.is_empty():
 		var facade_file := MapperFacadeExport.MAPPING_FILE.get_file()
 		var facade_path := staging.path_join(facade_file)
 		var native := prepare_facades(root, source, rows, facade_path)
@@ -75,31 +109,46 @@ static func prepare(root: String, source: String, staging: String, name: String,
 	var saved := MapperRuntimeExport.save_package(staging, data, name)
 	if saved.error != OK or saved.mirrors != OK:
 		return {"error": "Écriture des placements impossible. " + error_string(saved.error if saved.error != OK else saved.mirrors)}
+	if streaming:
+		var validated := StreamProps.verify(root, source, staging)
+		if validated.code != 0: return {"error": validated.message}
+
 
 	var entries := []
+	var bytes := 0
 	for file in files:
 		var path := staging.path_join(file)
 		var content := FileAccess.open(path, FileAccess.READ)
 		if content == null: return {"error": "Fichier exporté introuvable. " + str(file)}
 		var size := content.get_length()
 		content.close()
+		bytes += size
+		if streaming and bytes > StreamProps.MAX_PACKAGE_BYTES:
+			return {"error": "Les ressources et placements dépassent les 512 Mio autorisés par le profil de streaming."}
 		var digest := FileAccess.get_sha256(path)
 		if digest.is_empty(): return {"error": "Vérification du fichier impossible. " + str(file)}
 		entries.append({"name": file, "format": files[file], "size": size, "sha256": digest})
+		if files[file] == "RSC8-ZDR":
+			var asset: Dictionary = stream_cache.assets[str(file).get_file().get_basename()]
+			asset.merge({"size": size, "sha256": digest})
 
-	var manifest := {"schema": 1, "gameBuild": GAME_BUILD, "files": entries}
-	if has_props: manifest.customProps = data.props
+	var manifest := {"schema": 2 if streaming else 1, "gameBuild": GAME_BUILD, "files": entries}
+	if has_props and not streaming: manifest.customProps = data.props
+	if streaming: manifest.streamProfile = StreamProps.PROFILE
+	if not textures.is_empty(): manifest.textures = textures
 	var runtime := {}
-	var executable := root.path_join("vodka_original/vodka.exe")
-	if not FileAccess.file_exists(executable): executable = root.path_join("vodka.exe")
+	var executable := OS.get_environment("GTA6_VODKA_EXE")
 	var loader := root.path_join("mods/MapLoader.asi")
+	if not textures.is_empty():
+		loader = root.path_join("build/maploader/MapLoader-v3.asi")
+		if not FileAccess.file_exists(loader): loader = root.path_join("Kit-Props-Custom-VODKA/bin/MapLoader-v3.asi")
 	if FileAccess.file_exists(executable): runtime.vodkaSha256 = FileAccess.get_sha256(executable)
 	if FileAccess.file_exists(loader): runtime.mapLoaderSha256 = FileAccess.get_sha256(loader)
-	if not runtime.is_empty(): manifest.runtime = runtime
+	if not streaming and not runtime.is_empty(): manifest.runtime = runtime
 	manifest.release = "mapping-" + JSON.stringify(manifest).sha256_text().left(24)
 	var written := MapperDocument.write_atomic(staging.path_join(MANIFEST), JSON.stringify(manifest, "\t") + "\n")
 	if written != OK: return {"error": "Écriture du manifeste impossible. " + error_string(written)}
-	return {"error": "", "notes": notes, "props": has_props}
+	return {"error": "", "notes": notes, "props": has_props, "streamCache": stream_cache}
 
 static func prepare_facades(root: String, source: String, rows: PackedStringArray, output: String) -> Dictionary:
 	var jobs := root.path_join("cache/mapper/jobs")
@@ -120,4 +169,9 @@ static func discard_staging(path: String) -> void:
 	if staging == null: return
 	for file in staging.get_files():
 		staging.remove(file)
+	for directory in staging.get_directories():
+		if staging.is_link(directory):
+			staging.remove(directory)
+		else:
+			discard_staging(path.path_join(directory))
 	DirAccess.remove_absolute(path)

@@ -1,5 +1,6 @@
 //! A bounded list of replacement ranges for one immutable RPF9 archive.
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::ops::Range;
 
 pub const MAGIC: &[u8; 8] = b"RPF9OVL1";
 pub const MAX_BYTES: usize = 16 << 20;
@@ -16,6 +17,42 @@ struct Block {
     offset: u64,
     original_hash: [u8; 32],
     data: Box<[u8]>,
+}
+
+pub struct Refresh {
+    writes: Vec<ChangedRange>,
+}
+
+struct ChangedRange {
+    offset: u64,
+    before: Vec<u8>,
+    after: Vec<u8>,
+}
+
+impl Refresh {
+    pub fn write(&self, copy: &mut (impl Write + Seek), restore: bool) -> io::Result<()> {
+        for range in &self.writes {
+            copy.seek(SeekFrom::Start(range.offset))?;
+            copy.write_all(if restore { &range.before } else { &range.after })?;
+        }
+        Ok(())
+    }
+
+    pub fn verify(&self, copy: &mut (impl Read + Seek), restored: bool) -> io::Result<()> {
+        let mut bytes = Vec::new();
+        for range in &self.writes {
+            let expected = if restored { &range.before } else { &range.after };
+            read_range(copy, range.offset, expected.len(), &mut bytes)?;
+            if &bytes != expected { return Err(invalid("Le bloc actualisé diffère à la relecture")); }
+        }
+        Ok(())
+    }
+}
+
+fn read_range(file: &mut (impl Read + Seek), offset: u64, size: usize, bytes: &mut Vec<u8>) -> io::Result<()> {
+    bytes.resize(size, 0);
+    file.seek(SeekFrom::Start(offset))?;
+    file.read_exact(bytes)
 }
 
 impl Block {
@@ -136,21 +173,39 @@ impl Overlay {
         Ok(())
     }
 
-    /// Also used to restore a verified local copy if a refresh fails.
-    pub fn write_blocks(&self, archive: &mut (impl Write + Seek)) -> io::Result<()> {
-        for block in &self.blocks {
-            archive.seek(SeekFrom::Start(block.offset))?;
-            archive.write_all(&block.data)?;
+    pub fn prepare_refresh(&self, next: &Self, source: &mut (impl Read + Seek), copy: &mut (impl Read + Seek)) -> io::Result<Refresh> {
+        self.verify_source(source)?;
+        next.verify_source(source)?;
+        if copy.seek(SeekFrom::End(0))? != self.archive_len {
+            return Err(invalid("Longueur différente pour la copie RPF9"));
         }
-        Ok(())
-    }
-
-    pub fn same_ranges(&self, other: &Self) -> bool {
-        self.archive_len == other.archive_len && self.blocks.len() == other.blocks.len()
-            && self.blocks.iter().zip(&other.blocks).all(|(left, right)| {
-                left.offset == right.offset && left.end() == right.end()
-                    && left.original_hash == right.original_hash
-            })
+        let mut ranges: Vec<_> = self.blocks.iter().chain(&next.blocks).map(|block| block.offset..block.end()).collect();
+        ranges.sort_unstable_by_key(|range| range.start);
+        let mut union: Vec<Range<u64>> = Vec::new();
+        for range in ranges {
+            if let Some(last) = union.last_mut().filter(|last| range.start <= last.end) {
+                last.end = last.end.max(range.end);
+            } else {
+                union.push(range);
+            }
+        }
+        let mut writes = Vec::new();
+        let (mut original, mut actual) = (Vec::new(), Vec::new());
+        let mut was_patched = false;
+        for range in union {
+            let size = (range.end - range.start) as usize;
+            read_range(source, range.start, size, &mut original)?;
+            read_range(copy, range.start, size, &mut actual)?;
+            let mut before = original.clone();
+            self.apply(range.start, &mut before);
+            if actual != before { return Err(invalid("La copie ne correspond pas au paquet précédent")); }
+            was_patched |= original != before;
+            let mut after = original.clone();
+            next.apply(range.start, &mut after);
+            if before != after { writes.push(ChangedRange { offset: range.start, before, after }); }
+        }
+        if !was_patched { return Err(invalid("La copie contient encore tous les blocs d’origine")); }
+        Ok(Refresh { writes })
     }
 
     fn overlaps(&self, offset: u64, len: usize) -> impl Iterator<Item = &Block> {
@@ -225,6 +280,39 @@ mod tests {
         assert_eq!(combined.apply(0, &mut source), 6);
         assert_eq!(&source[25..33], b"abc\0\0abc");
         assert!(one(25).merge(one(27)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn refresh_restores_old_ranges_and_handles_new_and_overlapping_ranges() -> io::Result<()> {
+        let mut original = [0; 64];
+        original[..4].copy_from_slice(b"9FPR");
+        let overlay = |ranges: &[(u64, &[u8])]| Overlay {
+            archive_len: original.len() as u64,
+            blocks: ranges.iter().map(|(offset, data)| Block {
+                offset: *offset,
+                original_hash: *blake3::hash(&original[*offset as usize..*offset as usize + data.len()]).as_bytes(),
+                data: Box::from(*data),
+            }).collect(),
+        };
+        let before = overlay(&[(18, b"abc"), (30, b"def")]);
+        let after = overlay(&[(20, b"XYZ"), (40, b"new")]);
+        let mut initial = original;
+        before.apply(0, &mut initial);
+        let mut expected = original;
+        after.apply(0, &mut expected);
+        let refresh = before.prepare_refresh(&after, &mut io::Cursor::new(original), &mut io::Cursor::new(initial))?;
+        let mut file = io::Cursor::new(initial);
+        refresh.write(&mut file, false)?;
+        refresh.verify(&mut file, false)?;
+        assert_eq!(file.get_ref(), &expected);
+        refresh.write(&mut file, true)?;
+        refresh.verify(&mut file, true)?;
+        assert_eq!(file.into_inner(), initial);
+        let mut unexpected = initial;
+        unexpected[40] = 9;
+        assert!(before.prepare_refresh(&after, &mut io::Cursor::new(original), &mut io::Cursor::new(unexpected)).is_err());
+        assert!(before.prepare_refresh(&after, &mut io::Cursor::new(original), &mut io::Cursor::new(original)).is_err());
         Ok(())
     }
 }

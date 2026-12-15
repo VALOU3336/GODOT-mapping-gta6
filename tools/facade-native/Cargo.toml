@@ -7,5 +7,6 @@ publish = false
 [dependencies]
 blake3 = "1.8.7"
 or-io = { path = "../openrage-facade-src/crates/io/or-io", features = ["gta6", "meta"] }
+or-interchange = { path = "../openrage-facade-src/crates/domain/or-interchange" }
 
 [workspace]

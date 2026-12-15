@@ -15,8 +15,21 @@ param(
 $game = (Resolve-Path -LiteralPath $DossierJeu).Path.TrimEnd('\')
 $port = Assert-Vodka $Vodka
 $bundle = if ($PaquetMapping) { Lire-PaquetMapping $PaquetMapping }
+if ($bundle -and $bundle.stream) {
+    if ($Projet -or $Galerie -or $ArchivePreparee -or $PSBoundParameters.ContainsKey('Taille')) {
+        throw 'Le paquet de streaming contient deja les ressources et les placements du projet.'
+    }
+    $ready = Nouveau-BacStreaming $bundle $game $port $DossierEssai
+    if ($VerificationSeule) { & (Join-Path $PSScriptRoot 'Lancer.ps1') -DossierEssai $ready -VerificationSeule }
+    else { Write-Output "Bac pret : $ready" }
+    return
+}
+
 $withArchive = !$bundle -or [bool]$bundle.archive
 $withTexture = !$bundle -or $bundle.atlas
+$independent = @()
+if ($bundle) { $independent = @($bundle.textures.Values | Sort-Object -Property file) }
+$withIndependentTextures = $independent.Count -gt 0
 if ($ArchivePreparee -and !$withArchive) { throw 'Ce mapping de placements utilise les archives du jeu directement.' }
 $title = Join-Path $game 'game_scarlett_master.exe'
 $rpf = Join-Path $game 'levels.rpf'
@@ -24,11 +37,15 @@ $relativeTtp = 'data/ttdb/maps/ttdb_maps_1_7.ttpf'
 $texture = Join-Path $game $relativeTtp
 foreach ($file in @($title, $rpf)) { if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Fichier manquant - $file" } }
 if ($withTexture -and !(Test-Path -LiteralPath $texture -PathType Leaf)) { throw "Fichier manquant - $texture" }
+foreach ($store in ($independent.store | Select-Object -Unique)) {
+    $original = Join-Path $game ('data/ttdb/' + $store)
+    if (!(Test-Path -LiteralPath $original -PathType Leaf)) { throw "Magasin de textures manquant - $store" }
+}
 Assert-Titre $title
 
 $repo = Split-Path -Parent $PSScriptRoot
-if ($withArchive) { $native = Resolve-Premier @((Join-Path $repo 'tools/facade-native/target/release/facade-native.exe'), (Join-Path $PSScriptRoot 'bin/facade-native.exe')) }
-if ($withTexture) { $openrage = Resolve-Premier @((Join-Path $repo 'tools/facade-native/target/release/openrage-cli-facade.exe'), (Join-Path $PSScriptRoot 'bin/openrage-cli-facade.exe')) }
+if ($withArchive) { $native = Resolve-OutilRpf }
+if ($withTexture -or $withIndependentTextures) { $openrage = Resolve-Premier @((Join-Path $repo 'tools/facade-native/target/release/openrage-cli-facade.exe'), (Join-Path $PSScriptRoot 'bin/openrage-cli-facade.exe')) }
 if ($PaquetMapping -and ($Galerie -or $Projet -or $PSBoundParameters.ContainsKey('Taille'))) { throw 'Le paquet contient déjà le maillage et les placements du projet.' }
 if ($Galerie -and ($Projet -or $PSBoundParameters.ContainsKey('Taille'))) { throw 'La galerie utilise les dimensions du pack Kenney. Utilise -Projet ou -Taille pour la caisse seule.' }
 
@@ -79,6 +96,9 @@ if ($PaquetMapping) {
         [IO.File]::Copy($inputFile, $targets[$name], $false)
         Assert-FichierMapping $targets[$name] $bundle.entries[$name]
     }
+    if ($withIndependentTextures) {
+        Invoke-Outil $native @('verify-prop-bindings', $rpf, $title, $addon, $placement)
+    }
 } else {
 $node = (Get-Command node.exe -ErrorAction Stop).Source
 $asset = Resolve-Premier @((Join-Path $PSScriptRoot 'kenney-box.glb'), (Join-Path $repo 'gta6mapper/data/kenney-box.glb'))
@@ -118,7 +138,11 @@ $resources = Join-Path $out 'resources'
 $plugins = Join-Path $out 'modules'
 $profile = Join-Path $out 'profil'
 $vicehook = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/ViceHook.dll'), (Join-Path $repo 'mods/ViceHook.dll'))
-$loader = Resolve-Premier @((Join-Path $PSScriptRoot 'bin/MapLoader.asi'), (Join-Path $repo 'mods/MapLoader.asi'))
+$loader = if ($bundle -and $bundle.entries['mapping.rmp'].format -ceq 'MAPLOADER_WORLD 3') {
+    Resolve-ChargeurV3
+} else {
+    Resolve-Premier @((Join-Path $PSScriptRoot 'bin/MapLoader.asi'), (Join-Path $repo 'mods/MapLoader.asi'))
+}
 foreach ($path in @((Join-Path $plugins 'CustomMap'), $profile)) { [void][IO.Directory]::CreateDirectory($path) }
 Copy-Item -LiteralPath $vicehook -Destination (Join-Path $plugins 'ViceHook.dll')
 Copy-Item -LiteralPath $loader -Destination (Join-Path $plugins 'MapLoader.asi')
@@ -159,7 +183,7 @@ $hashes = @{
 if ($withArchive) {
     [void][IO.Directory]::CreateDirectory($resources)
     $except = @('levels.rpf')
-    if ($withTexture) { $except += 'data' }
+    if ($withTexture -or $withIndependentTextures) { $except += 'data' }
     Link-Entries $game $resources $except
 }
 if ($withTexture) {
@@ -170,6 +194,38 @@ if ($withTexture) {
     $localTexture = Join-Path $resources $relativeTtp
     Invoke-Outil $openrage @('texture', 'replace', $texture, 'hash_BF87340BA0DDC5E9', (Join-Path $build $atlas), '--out', $localTexture, '--resize', '--quality', 'high', '--filter', 'lanczos3', '--srgb')
     $hashes.texture = (Get-FileHash -LiteralPath $localTexture).Hash
+}
+$stores = @{}
+if ($withIndependentTextures) {
+    $storeGroups = @($independent | Group-Object -Property store)
+    $directories = @($storeGroups | ForEach-Object { ($_.Name -split '/')[0] } | Select-Object -Unique)
+    $localData = Join-Path $resources 'data'
+    $localTtdb = Join-Path $localData 'ttdb'
+    $sourceTtdb = Join-Path $game 'data/ttdb'
+    [void][IO.Directory]::CreateDirectory($localTtdb)
+    Link-Entries (Join-Path $game 'data') $localData @('ttdb')
+    Link-Entries $sourceTtdb $localTtdb $directories
+    foreach ($directory in $directories) {
+        $localDirectory = Join-Path $localTtdb $directory
+        [void][IO.Directory]::CreateDirectory($localDirectory)
+        $excluded = @($storeGroups | Where-Object { $_.Name.StartsWith($directory + '/') } | ForEach-Object { Split-Path -Leaf $_.Name })
+        Link-Entries (Join-Path $sourceTtdb $directory) $localDirectory $excluded
+    }
+    foreach ($group in $storeGroups) {
+        $current = Join-Path $sourceTtdb $group.Name
+        $local = Join-Path $localTtdb $group.Name
+        $stage = $null
+        for ($i = 0; $i -lt $group.Count; $i++) {
+            $entry = $group.Group[$i]
+            $next = if ($i -eq $group.Count - 1) { $local } else { Join-Path $build ('texture-stage-' + [Guid]::NewGuid().ToString('N') + '.ttpf') }
+            Invoke-Outil $openrage @('texture', 'replace', $current, ('hash_' + $entry.key), (Join-Path $build $entry.file),
+                '--out', $next, '--resize', '--quality', 'high', '--filter', 'lanczos3', '--srgb')
+            if ($stage) { Remove-Item -LiteralPath $stage }
+            $current = $next
+            $stage = $next
+        }
+        $stores[$group.Name] = (Get-FileHash -LiteralPath $local).Hash
+    }
 }
 if ($withArchive) {
     $localRpf = Join-Path $resources 'levels.rpf'
@@ -184,6 +240,10 @@ if ($withArchive) {
     $hashes.addon = (Get-FileHash -LiteralPath $addon).Hash
 }
 $receipt = @{ schema = 2; jeu = $game; vodka = $port; vodkaSha256 = (Get-FileHash -LiteralPath $port).Hash; native = $native; archive = $withArchive; albedo = $withTexture; hashes = $hashes }
+if ($withIndependentTextures) {
+    $receipt.schema = 3
+    $receipt.textureStores = $stores
+}
 $receipt | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $out 'essai.tmp') -Encoding UTF8
 [IO.File]::Move((Join-Path $out 'essai.tmp'), (Join-Path $out 'essai.json'))
 Write-Output "Bac pret : $out"

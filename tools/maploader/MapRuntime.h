@@ -15,7 +15,9 @@ inline constexpr float mask_leave = 115.f;
 inline constexpr float spawn_enter = 95.f;
 inline constexpr float spawn_leave = 170.f;
 inline constexpr size_t mask_budget = 32;
-inline constexpr size_t spawn_budget = 192;
+inline constexpr size_t spawn_budget = 256;
+inline constexpr unsigned prop_changes_per_tick = 4;
+inline constexpr float prop_rebalance_margin = 10.f;
 
 struct State {
     Entry entry;
@@ -23,6 +25,7 @@ struct State {
     bool masked{};
     unsigned retry_at{};
     bool destroyed{};
+    unsigned release_until{};
 };
 
 class Runtime {
@@ -64,16 +67,19 @@ public:
                 return;
             }
         }
-        // Unload only owned additions. Original map entries are restored through
-        // their exact mask registration, including the original radius.
+        unsigned prop_changes = 0;
+        const bool streaming = enabled_ && valid(player);
+        departures_.clear();
         for (auto& state : states_) {
             if (state.created.valid() && state.entry.spawn->prop && state.entry.spawn->prop->damageable
                 && game.prop_destroyed(state.created, *state.entry.spawn)) {
                 state.destroyed = true;
             }
             if (state.destroyed && state.created.valid()) {
-                if (clear(game, state)) game.report("prop destroyed", state.entry.id);
-                return;
+                if (!clear(game, state)) return;
+                game.report("prop destroyed", state.entry.id);
+                if (!batchable_prop(state.entry) || ++prop_changes == prop_changes_per_tick) return;
+                continue;
             }
             if (state.masked && (!enabled_ || outside(player, state.entry.mask->at, mask_leave)
                 || (state.entry.spawn && !game.exists(state.created)))) {
@@ -81,22 +87,37 @@ public:
             }
             if (state.created.valid() && (!enabled_
                 || (!state.masked && state.entry.spawn->type == 0 && outside(player, state.entry.spawn->at, spawn_leave)))) {
-                if (clear(game, state)) return;
+                if (streaming && batchable_prop(state.entry)) {
+                    departures_.push_back(&state);
+                    continue;
+                }
+                if (clear(game, state) && (!batchable_prop(state.entry) || ++prop_changes == prop_changes_per_tick)) return;
             }
         }
-        if (!enabled_ || !valid(player)) return;
+        if (!streaming) return;
 
         if (order_.capacity() < states_.size()) order_.reserve(states_.size());
         order_.clear();
-        size_t active_masks = 0, active_spawns = 0;
+        active_props_.clear();
+        size_t active_masks = 0;
+        // A replaced entity still consumes a slot until the game accepts its deletion.
+        size_t active_spawns = std::count_if(retired_.begin(), retired_.end(), [](const State& old) {
+            return old.created.valid();
+        });
         for (auto& state : states_) {
             if (state.destroyed) continue;
             if (state.created.valid() && !game.exists(state.created)) {
+                const bool released = state.release_until >= cycle_;
                 state.created = {};
-                state.retry_at = cycle_ + 35;
+                state.release_until = 0;
+                state.retry_at = released ? cycle_ : cycle_ + 35;
+                if (released) game.report("distant prop released", state.entry.id);
             }
             active_masks += state.masked ? 1 : 0;
             active_spawns += state.created.valid() ? 1 : 0;
+            if (state.created.valid() && batchable_prop(state.entry)) {
+                active_props_.push_back({distance_squared(player, state.entry.spawn->at), &state});
+            }
             if (state.retry_at > cycle_ || state.masked || (state.created.valid() && !state.entry.mask)) continue;
             const auto& entry = state.entry;
             const auto point = entry.mask ? entry.mask->at : entry.spawn->at;
@@ -115,26 +136,49 @@ public:
             auto& entry = state.entry;
             if (entry.mask) {
                 if (active_masks >= mask_budget) continue;
-                if (++queries > 8) return;
+                if (++queries > 8) break;
                 if (!game.model_ready(entry.mask->model) || !game.collision_ready(entry.mask->at)) {
                     state.retry_at = cycle_ + 6;
                     continue;
                 }
             }
             if (entry.spawn && !state.created.valid()) {
-                if (active_spawns >= spawn_budget) continue;
-                if (++queries > 8) return;
+                auto displaced = active_props_.end();
+                if (active_spawns >= spawn_budget) {
+                    if (!batchable_prop(entry) || active_props_.empty()) continue;
+                    displaced = std::max_element(active_props_.begin(), active_props_.end(), [](const Candidate& a, const Candidate& b) {
+                        return a.distance < b.distance;
+                    });
+                    const float minimum = std::sqrt(candidate.distance) + prop_rebalance_margin;
+                    if (displaced->distance <= minimum * minimum) continue;
+                    if (prop_changes + 2 > prop_changes_per_tick) break;
+                }
+                if (++queries > 8) break;
                 if (entry.spawn->prop ? !game.prepare_prop(*entry.spawn) : !game.collision_ready(entry.spawn->at)) {
                     state.retry_at = cycle_ + 6;
                     continue;
+                }
+                if (displaced != active_props_.end()) {
+                    // A nearby prop takes an existing slot only once its model and collision are ready.
+                    auto& distant = *displaced->state;
+                    // The title can still report the handle alive until the next script cycle.
+                    distant.release_until = cycle_ + 8;
+                    if (!clear(game, distant)) return;
+                    game.report("distant prop released", distant.entry.id);
+                    *displaced = active_props_.back();
+                    active_props_.pop_back();
+                    --active_spawns;
+                    ++prop_changes;
                 }
                 state.created = game.create(*entry.spawn);
                 if (!state.created.valid()) {
                     state.retry_at = cycle_ + 50;
                     game.report("creation failed; original will be kept", entry.id);
-                    return;
+                    if (!batchable_prop(entry)) return;
+                    break;
                 }
                 game.report("addition created", entry.id);
+                ++active_spawns;
             }
             if (entry.mask) {
                 // Spawn first. A failed replacement must never leave a hole in the scene.
@@ -142,13 +186,24 @@ public:
                 state.masked = true;
                 game.report("original hide requested", entry.id);
             }
-            return;
+            if (!batchable_prop(entry) || ++prop_changes == prop_changes_per_tick) return;
+        }
+        // After servicing nearby placements, use spare calls to release the previous sector.
+        // A departure may already have supplied a slot to an arrival above.
+        for (auto* state : departures_) {
+            if (!state->created.valid()) continue;
+            state->release_until = cycle_ + 8;
+            clear(game, *state);
+            if (++prop_changes == prop_changes_per_tick) return;
         }
     }
 
 private:
     struct Candidate { float distance; State* state; };
     static bool outside(Point player, Point at, float distance) { return distance_squared(player, at) > distance * distance; }
+    static bool batchable_prop(const Entry& entry) {
+        return !entry.mask && entry.spawn && entry.spawn->prop && entry.spawn->prop->exact_pivot;
+    }
 
     template<class Game>
     static bool clear(Game& game, State& state) {
@@ -161,6 +216,7 @@ private:
         }
         if (state.created.valid() && game.remove(state.created, *state.entry.spawn)) {
             state.created = {};
+            state.release_until = 0;
             changed = true;
         }
         return changed;
@@ -169,6 +225,8 @@ private:
     std::vector<State> states_;
     std::vector<State> retired_;
     std::vector<Candidate> order_;
+    std::vector<Candidate> active_props_;
+    std::vector<State*> departures_;
     unsigned cycle_ = 0;
     bool enabled_ = true;
 };

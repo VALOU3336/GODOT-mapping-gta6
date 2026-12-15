@@ -96,15 +96,32 @@ pub(super) fn export(
     output: &Path,
     exclude_facades_from_ray_tracing: bool,
 ) -> Result<()> {
-    let facades = read_request(request)?;
     let keys = GtaViKeys::for_install_with(None, Some(exe))?.ok_or("Clés RPF9 absentes")?;
     let mut file = fs::File::open(source)?;
+    let (patches, plans) = plan(
+        &mut file,
+        &keys,
+        source,
+        request,
+        exclude_facades_from_ray_tracing,
+    )?;
+    tequesta_export::write_compact(&mut file, &keys, &plans, &patches, output)
+}
+
+pub(super) fn plan(
+    file: &mut fs::File,
+    keys: &GtaViKeys,
+    source: &Path,
+    request: &Path,
+    exclude_facades_from_ray_tracing: bool,
+) -> Result<(Vec<BodyPatch>, Vec<or_io::container::rpf::PatchPlan>)> {
+    let facades = read_request(request)?;
     let mut patches = Vec::new();
     let mut plans = Vec::new();
     let mut rows = BTreeSet::new();
     let mut resolver = super::native_facade::Resolver::default();
     let root = exclude_facades_from_ray_tracing
-        .then(|| Gta6Mount::open_root(&mut file, &keys))
+        .then(|| Gta6Mount::open_root(file, keys))
         .transpose()?;
     let mut excluded = 0;
     for facade in facades {
@@ -129,14 +146,14 @@ pub(super) fn export(
                         ],
                     ) =>
             {
-                tequesta_export::plan_facade(&mut file, &keys, &bounds())
+                tequesta_export::plan_facade(file, keys, &bounds())
             }
             DS17 if aligned && pose_matches(facade.pose, ds17_export::POSE) => {
-                ds17_export::plan_facade(&mut file, &keys, &bounds())
+                ds17_export::plan_facade(file, keys, &bounds())
             }
             _ => resolver.plan(
-                &mut file,
-                &keys,
+                file,
+                keys,
                 source.parent().ok_or("Dossier du jeu absent")?,
                 &facade,
             ),
@@ -146,10 +163,10 @@ pub(super) fn export(
         if let Some(root) = &root {
             // Each facade planner returns its drawable first, followed by its collision resources.
             let drawable = &mut facade_patches[0];
-            let changed = exclude_drawable(&mut file, &keys, root, &facade.label, drawable)
+            let changed = exclude_drawable(file, keys, root, &facade.label, drawable)
                 .map_err(|why| format!("{} · {why}", facade.label))?;
             if changed != 0 {
-                facade_plans[0] = plan_patch(&mut file, &keys, drawable)
+                facade_plans[0] = plan_patch(file, keys, drawable)
                     .map_err(|why| format!("{} · Maillage d’essai : {why}", facade.label))?;
                 excluded += changed;
             }
@@ -166,7 +183,7 @@ pub(super) fn export(
     if exclude_facades_from_ray_tracing && excluded == 0 {
         return Err("Les modèles de ce lot ne participent pas au ray tracing".into());
     }
-    tequesta_export::write_compact(&mut file, &keys, &plans, &patches, output)
+    Ok((patches, plans))
 }
 
 fn exclude_drawable(

@@ -1548,12 +1548,35 @@ func export_game(destination: String = "") -> void:
 			show_export_result("Export refusé", "Impossible de créer le dossier d’export.")
 			return
 		var dialog := make_dialog("Exporter le mapping et ses ressources")
-		dialog.dialog_text = "%d placements natifs · %d props personnalisés · %d ouvertures\nLe premier lancement avec VODKA prépare une copie de ressources d’environ 75 Gio." % [data.placements.size(), prop_count, batch.count]
-		if not data.skipped.is_empty(): dialog.dialog_text += "\n\nÉléments réservés au projet\n" + "\n".join(data.skipped)
+		var details := "%d placements natifs · %d props personnalisés · %d ouvertures" % [data.placements.size(), prop_count, batch.count]
+		if not data.skipped.is_empty(): details += "\n\nÉléments réservés au projet\n" + "\n".join(data.skipped)
 		dialog.get_ok_button().text = "Exporter"
 		dialog.add_cancel_button("Annuler")
 		dialog.canceled.connect(dialog.queue_free)
-		dialog.confirmed.connect(start_folder_export.bind(folder, batch.rows, data.duplicate(true), doc.path.get_file().get_basename(), not portable))
+		var project_name: String = doc.path.get_file().get_basename()
+		if batch.rows.is_empty():
+			dialog.dialog_text = details + "\nLes props sont streamés avec les archives de jeu déjà installées."
+			dialog.confirmed.connect(start_folder_export.bind(folder, batch.rows, data.duplicate(true), project_name, not portable))
+		else:
+			var content := VBoxContainer.new()
+			var summary := Label.new()
+			summary.text = details
+			summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			content.add_child(summary)
+			var streaming := CheckBox.new()
+			streaming.text = "Streamer les façades (expérimental)"
+			content.add_child(streaming)
+			var storage := Label.new()
+			storage.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			content.add_child(storage)
+			var update_storage := func(enabled: bool):
+				storage.text = ("Profil VODKA Xbox Series 1.0.2.1. Le jeu utilise les archives déjà installées."
+					if enabled else "Le premier lancement prépare une copie de ressources d’environ 75 Gio.")
+			streaming.toggled.connect(update_storage)
+			update_storage.call(streaming.button_pressed)
+			dialog.add_child(content)
+			var export_data := data.duplicate(true)
+			dialog.confirmed.connect(func(): start_folder_export(folder, batch.rows, export_data, project_name, not portable, streaming.button_pressed))
 		dialog.popup_centered(Vector2i(610, 245))
 		return
 	var empty_export := int(data.count) == 0 and int(batch.count) == 0
@@ -1594,10 +1617,10 @@ func export_game(destination: String = "") -> void:
 		confirm.confirmed.connect(func(): export_placements(data, out, remove_facades))
 	confirm.popup_centered(Vector2i(610, 300))
 
-func start_folder_export(destination: String, rows: PackedStringArray, data: Dictionary, project_name: String, activate_locally := false) -> void:
+func start_folder_export(destination: String, rows: PackedStringArray, data: Dictionary, project_name: String, activate_locally := false, stream_facades := false) -> void:
 	if facade_worker != null: return
 	facade_worker = Thread.new()
-	var started := facade_worker.start(FolderExport.run.bind(MapperPaths.root(), MapperPaths.game(), destination, project_name, rows, data))
+	var started := facade_worker.start(FolderExport.run.bind(MapperPaths.root(), MapperPaths.game(), destination, project_name, rows, data, stream_facades))
 	if started != OK:
 		facade_worker = null
 		show_export_result("Export refusé", error_string(started))

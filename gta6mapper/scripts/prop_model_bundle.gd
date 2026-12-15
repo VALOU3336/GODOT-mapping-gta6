@@ -1,13 +1,32 @@
 extends RefCounted
 
 const Bundle = preload("res://scripts/prop_bundle.gd")
-const VERSION := "MAPLOADER_WORLD 2"
-const DONORS := [
-	{"archive": "0b7ffff504c41aa9", "hash": "62709451e88b87d0", "key": "7093332492623251408", "name": "prop_barrier_windsock_01a"},
-	{"archive": "c7a32de6a59d60d1", "hash": "9b061bf63eb7f145", "key": "11170646670167241029", "name": "prop_am_gauge_pressure_01a"},
-	{"archive": "60175adfb0b320f6", "hash": "5af55abeabde2b50", "key": "6554244607681375056", "name": "prop_am_desk_office_14a"},
+const VERSION := "MAPLOADER_WORLD 3"
+const PROFILES := "res://data/prop_resource_profiles.tsv"
+const DETAIL := [
+	[0, 0, 0], [0, 0, 9], [0, 0, 7], [0, 0, 5], [0, 0, 4], [0, 0, 3],
+	[0, 9, 7], [0, 7, 5], [0, 5, 4], [0, 3, 2], [7, 3, 2], [5, 3, 2], [3, 2, 2],
 ]
-const DETAIL := [[0, 0, 3], [0, 9, 7], [0, 7, 5], [0, 3, 2], [7, 3, 2], [5, 3, 2], [3, 2, 2]]
+
+static func profiles() -> Array[Dictionary]:
+	var rows := FileAccess.get_file_as_string(PROFILES).split("\n", false)
+	var result: Array[Dictionary] = []
+	if rows.is_empty(): return result
+	var fields := rows[0].strip_edges().split("\t")
+	for i in range(1, rows.size()):
+		var values := rows[i].strip_edges().split("\t")
+		if values.size() != fields.size(): return []
+		var profile := {}
+		for j in fields.size(): profile[fields[j]] = values[j]
+		result.append(profile)
+	return result
+
+static func available_profiles(stock_dependencies: Dictionary) -> Array[Dictionary]:
+	return profiles().filter(func(profile):
+		if stock_dependencies.has(profile.name) or stock_dependencies.has(profile.key): return false
+		for alias in str(profile.aliases).split(",", false):
+			if alias != "-" and stock_dependencies.has(alias): return false
+		return true)
 
 static func prepare(root: String, game: String, staging: String, data: Dictionary) -> Dictionary:
 	var groups := {}
@@ -20,11 +39,14 @@ static func prepare(root: String, game: String, staging: String, data: Dictionar
 		options_requested = options_requested or not item.collision or item.damageable
 	if data.count + data.props.size() > MapperRuntimeExport.MAX_ENTRIES:
 		return {"error": "Le chargeur accepte 8 192 opérations par export."}
-	if groups.size() > DONORS.size():
-		return legacy(root, game, staging, data, options_requested, "Cette version peut préparer trois modèles ou tailles distinctes dans un export configurable.")
+	var available := available_profiles(data.stock_dependencies)
+	if available.is_empty(): return {"error": "Aucun profil de ressource compatible n’est disponible pour cet export."}
+	if groups.size() > available.size():
+		return legacy(root, game, staging, data, options_requested,
+			"Cet export demande %d variantes de modèle ou de taille pour %d ressources disponibles." % [groups.size(), available.size()])
 
-	var godot := root.path_join("tools/godot/Godot_v4.3-stable_win64_console.exe")
-	var native := root.path_join("tools/facade-native/target/release/facade-native.exe")
+	var godot := Bundle.baker(root)
+	var native := Bundle.tool(root, "facade-native.exe", true)
 	var converter := Bundle.tool(root, "openrage-cli-facade.exe")
 	var archive := game.path_join("levels.rpf")
 	var title := game.path_join("game_scarlett_master.exe")
@@ -32,12 +54,14 @@ static func prepare(root: String, game: String, staging: String, data: Dictionar
 		if not FileAccess.file_exists(path):
 			return legacy(root, game, staging, data, options_requested, "Outil du nouvel export introuvable : " + path)
 	var job := root.path_join("cache/mapper/jobs/models-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
-	var atlas := ""
-	var merged := ""
+	var declared := Bundle.command(job.path_join("profiles.log"), native, ["prop-resource-profiles"])
+	if declared.code != 0 or str(declared.message).replace("\r\n", "\n") != FileAccess.get_file_as_string(PROFILES).strip_edges().replace("\r\n", "\n"):
+		return {"error": "Le moteur de fabrication n’utilise pas les mêmes profils que ce Mapper. Installe le kit multi-textures associé."}
+	var overlays := PackedStringArray()
 	var rows := PackedStringArray()
-	var available := DONORS.filter(func(d): return not str(data.package).contains(" " + d.name + "\n"))
-	var index := 0
-
+	var notes := PackedStringArray()
+	var textures := []
+	var jobs: Array[Dictionary] = []
 	for key in groups:
 		var item: Dictionary = groups[key][0].duplicate()
 		item.path = str(custom.get(item.model, {}).get("path", ""))
@@ -47,33 +71,47 @@ static func prepare(root: String, game: String, staging: String, data: Dictionar
 		if not FileAccess.file_exists(item.path): return {"error": "%s · GLB source introuvable" % item.label}
 		item.position = [0.0, 0.0, 0.0]
 		item.heading = 0.0
+		var digest := FileAccess.get_sha256(item.path)
+		var preferred := available.filter(func(d): return d.preferred == digest or (
+			item.model == MapperCustomProps.SAMPLE and d.name == "prop_barrier_windsock_01a"))
+		jobs.append({"item": item, "placements": groups[key], "preferred": preferred})
+	jobs.sort_custom(func(a, b): return not a.preferred.is_empty() and b.preferred.is_empty())
+
+	for index in jobs.size():
+		var entry := jobs[index]
 		var folder := job.path_join(str(index))
-		var result := model(root, folder, archive, title, godot, native, converter, item, available)
+		var preferred: Array = entry.preferred.filter(func(d): return d in available)
+		var result := model(root, folder, archive, title, godot, native, converter, entry.item, available, preferred)
 		if not result.error.is_empty():
-			return legacy(root, game, staging, data, options_requested, result.error + "\nJournal de préparation\n" + job)
+			return {"error": result.error + "\nJournal de préparation\n" + job}
 		available.erase(result.donor)
-		if atlas.is_empty():
-			atlas = result.atlas
-		elif FileAccess.get_sha256(atlas) != FileAccess.get_sha256(result.atlas):
-			return {"error": "Les modèles de cet export doivent partager la même texture diffuse."}
-		if merged.is_empty():
-			merged = result.overlay
-		else:
-			var combined := folder.path_join("combined.rpfmod")
-			var check := Bundle.command(folder.path_join("merge.log"), native, ["merge-resource-overlays", archive, title, merged, result.overlay, combined])
-			if check.code != 0: return {"error": check.message}
-			merged = combined
-		for placement: Dictionary in groups[key]:
+		if result.emission_omitted:
+			notes.append("%s · la couleur du matériau émissif est conservée. Le profil de jeu ne reproduit pas sa lumière." % entry.item.label)
+		var image := "diffuse-%s.png" % result.donor.texture
+		textures.append({"file": image, "source": result.atlas, "key": result.donor.texture, "store": result.donor.store, "model": result.donor.key})
+		overlays.append(result.overlay)
+		for placement: Dictionary in entry.placements:
 			var spawn := MapperRuntimeExport.spawn_text(result.donor.key, placement.position, placement.heading, 0, result.donor.name)
 			rows.append("P p%s %s %d %d 145" % [str(placement.id).sha256_text().left(24), spawn, int(placement.collision), int(placement.damageable)])
-		index += 1
-
-	if DirAccess.copy_absolute(merged, staging.path_join(Bundle.RESOURCE)) != OK or DirAccess.copy_absolute(atlas, staging.path_join(Bundle.DIFFUSE)) != OK:
+	if overlays.is_empty(): return {"error": "Aucune ressource de prop préparée."}
+	var merged := overlays[0]
+	if overlays.size() > 1:
+		merged = job.path_join("combined.rpfmod")
+		var args := PackedStringArray(["combine-resource-overlays", archive, title, merged])
+		args.append_array(overlays)
+		var combined := Bundle.command(job.path_join("merge.log"), native, args)
+		if combined.code != 0: return {"error": combined.message + "\nJournal de préparation\n" + job}
+	if DirAccess.copy_absolute(merged, staging.path_join(Bundle.RESOURCE)) != OK:
 		return {"error": "Impossible de copier les ressources des props."}
+	for texture in textures:
+		if DirAccess.copy_absolute(texture.source, staging.path_join(texture.file)) != OK:
+			return {"error": "Impossible de copier la texture " + str(texture.file)}
+		texture.erase("source")
 	data.package = VERSION + str(data.package).substr(MapperRuntimeExport.HEADER.length()) + "\n".join(rows) + "\n"
 	data.mapping_format = VERSION
 	data.count += rows.size()
-	return {"error": "", "notes": PackedStringArray(["%d placements personnalisés utilisent %d ressources." % [rows.size(), index]])}
+	notes.insert(0, "%d placements personnalisés utilisent %d modèles avec leurs textures." % [rows.size(), textures.size()])
+	return {"error": "", "textures": textures, "notes": notes}
 
 static func legacy(root: String, game: String, staging: String, data: Dictionary, options_requested: bool, reason: String) -> Dictionary:
 	if options_requested: return {"error": reason}
@@ -83,32 +121,61 @@ static func legacy(root: String, game: String, staging: String, data: Dictionary
 	result.notes.append("Export groupé utilisé. " + reason)
 	return result
 
-static func model(root: String, folder: String, archive: String, title: String, godot: String, native: String, converter: String, item: Dictionary, donors: Array) -> Dictionary:
+static func model(root: String, folder: String, archive: String, title: String, godot: String, native: String, converter: String, item: Dictionary, donors: Array, preferred: Array) -> Dictionary:
 	if donors.is_empty(): return {"error": "Aucune ressource compatible ne reste disponible pour %s." % item.label}
-	for grid in DETAIL:
-		var work := folder.path_join("%d-%d-%d" % grid)
-		var plan := work.path_join("mesh.json")
-		var settings := {"anchor": [0.0, 0.0, 0.0], "props": [item], "grid_levels": grid, "collision_slots": 3}
-		if MapperDocument.write_atomic(plan, JSON.stringify(settings)) != OK:
-			return {"error": "Impossible de préparer %s." % item.label}
-		var baked := Bundle.command(work.path_join("mesh.log"), godot, ["--headless", "--path", root.path_join("gta6mapper"), "--script", "res://scripts/bake_prop_bundle.gd", "--", plan])
-		if baked.code != 0: return {"error": "%s · conversion du GLB refusée. %s" % [item.label, baked.message]}
-		for donor: Dictionary in donors:
-			var setup := work.path_join(donor.name)
-			if DirAccess.make_dir_recursive_absolute(setup) != OK: return {"error": "Dossier de conversion inaccessible."}
-			var current := setup.path_join("donor.zdr")
-			if Bundle.command(setup.path_join("donor.log"), native, ["extract-prop-donor", archive, title, donor.archive, donor.hash, current]).code != 0:
-				continue
-			for i in 3:
-				var next := setup.path_join("lod%d.zdr" % i)
-				var result := Bundle.command(setup.path_join("lod%d.log" % i), converter, ["model", "replace", current, "--geometry", "%d/0/0" % i, "--from", work.path_join("lod%d.glb" % i), "--out", next, "--fill-missing"])
-				if result.code != 0:
-					current = ""
-					break
-				current = next
-			if current.is_empty(): continue
-			var overlay := setup.path_join(Bundle.RESOURCE)
-			var packed := Bundle.command(setup.path_join("native.log"), native, ["pack-prop-donor", archive, title, donor.archive, donor.hash, current, work.path_join("collisions.txt"), overlay])
-			if packed.code == 0:
-				return {"error": "", "overlay": overlay, "atlas": work.path_join(Bundle.DIFFUSE), "donor": donor}
+	var prepared := {}
+	for candidates in [preferred, donors.filter(func(d): return d not in preferred)]:
+		if candidates.is_empty(): continue
+		for grid in DETAIL:
+			for donor: Dictionary in candidates:
+				var color := "" if donor.color == "-" else str(donor.color)
+				var profile := "%d-%d-%d-%s-%s-%s" % [grid[0], grid[1], grid[2], donor.boxes, donor.color, donor.lod_mode]
+				var work := folder.path_join(profile)
+				if not prepared.has(profile):
+					var plan := work.path_join("mesh.json")
+					var settings := {"anchor": [0.0, 0.0, 0.0], "props": [item], "grid_levels": grid,
+						"collision_slots": int(donor.boxes), "collision_boxes_per_prop": int(donor.boxes),
+						"preserve_small_meshes": grid == DETAIL[0],
+						"deterministic_lods": donor.lod_mode == "deterministic",
+						"local_texture": true, "vertex_color": color}
+					if MapperDocument.write_atomic(plan, JSON.stringify(settings)) != OK:
+						return {"error": "Impossible de préparer %s." % item.label}
+					var baked := Bundle.command(work.path_join("mesh.log"), godot, Bundle.bake_args(root, plan))
+					if baked.code != 0: return {"error": "%s · conversion du GLB refusée. %s" % [item.label, baked.message]}
+					var report = JSON.parse_string(FileAccess.get_file_as_string(work.path_join("mesh-result.json")))
+					prepared[profile] = report.get("emission_omitted", false) if report is Dictionary else false
+				var overlay := pack_model(work, archive, title, native, converter, donor)
+				if not overlay.is_empty():
+					return {"error": "", "overlay": overlay, "atlas": work.path_join(Bundle.DIFFUSE), "donor": donor,
+						"emission_omitted": prepared[profile]}
 	return {"error": "%s dépasse les ressources compatibles." % item.label}
+
+static func extract_donor(output: String, archive: String, title: String, native: String, donor: Dictionary) -> Dictionary:
+	if DirAccess.make_dir_recursive_absolute(output.get_base_dir()) != OK:
+		return {"error": "Impossible de créer le dossier du matériau natif."}
+	var result := Bundle.command(output.get_basename() + ".log", native, ["extract-prop-donor", archive, title, donor.archive, donor.hash, output])
+	return {"error": "" if result.code == 0 else str(result.message) if not str(result.message).is_empty() else "Extraction du matériau natif impossible."}
+
+static func convert_lods(work: String, archive: String, title: String, native: String, converter: String, donor: Dictionary, extracted_donor := "") -> String:
+	var setup := work.path_join(donor.name)
+	if DirAccess.make_dir_recursive_absolute(setup) != OK: return ""
+	var current := extracted_donor
+	if current.is_empty():
+		current = setup.path_join("donor.zdr")
+		if not str(extract_donor(current, archive, title, native, donor).error).is_empty(): return ""
+	for i in 3:
+		var next := setup.path_join("lod%d.zdr" % i)
+		var result := Bundle.command(setup.path_join("lod%d.log" % i), converter, ["model", "replace", current,
+			"--geometry", "%d/0/0" % i, "--from", work.path_join("lod%d.glb" % i), "--out", next, "--fill-missing"])
+		if result.code != 0: return ""
+		current = next
+	return current
+
+static func pack_model(work: String, archive: String, title: String, native: String, converter: String, donor: Dictionary) -> String:
+	var current := convert_lods(work, archive, title, native, converter, donor)
+	if current.is_empty(): return ""
+	var setup := current.get_base_dir()
+	var overlay := setup.path_join(Bundle.RESOURCE)
+	var packed := Bundle.command(setup.path_join("native.log"), native, ["pack-prop-textured", archive, title, donor.archive,
+		donor.hash, current, work.path_join("collisions.txt"), overlay])
+	return overlay if packed.code == 0 else ""

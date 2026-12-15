@@ -1,6 +1,6 @@
 # Exporter et jouer avec un mapping
 
-**GTA6 Mapper 3.2.4 · VODKA d’origine · Mode Histoire**
+**GTA6 Mapper · VODKA d’origine · Mode Histoire**
 
 ## Sur le PC qui crée le mapping
 
@@ -15,14 +15,36 @@
 
 1. Dans le catalogue, clique sur **Importer GLB…**, puis place le prop dans la scène.
 2. Sélectionne ce placement. L’inspecteur affiche son échelle et ses dimensions. **Collision en jeu** est cochée par défaut. Décoche-la pour laisser traverser un élément décoratif.
-3. Coche **Destructible en jeu** pour autoriser les dégâts. Quand la santé du prop tombe à zéro, le chargeur le retire avec sa collision jusqu’au redémarrage de la session. Enregistre le projet pour conserver les réglages.
+3. Coche **Destructible en jeu** pour demander au chargeur d’autoriser les dégâts. Enregistre le projet pour conserver ces deux réglages par placement.
 
-L’export réutilise le même modèle pour tous les placements à la même taille. Cette version prend en charge trois variantes de modèle ou de taille avec une texture diffuse commune. Le chargeur recrée les placements et leurs réglages au retour dans le secteur. La distance d’affichage demandée est de 145 m. La visibilité réelle dépend du décor et de la distance.
+### Export de props en streaming
+
+Si ton mapping contient des props personnalisés et aucune modification de façade, le Mapper crée un dossier `stream/`. Une ressource de modèle contient sa texture diffuse et ses volumes de collision. Les exemplaires qui utilisent le même GLB à la même taille partagent la ressource. Tu peux conserver des réglages de collision et de dégâts différents pour chacun.
+
+Utilise des GLB opaques. Quand un GLB fournit plusieurs textures diffuses, le Mapper les assemble dans une image de 4 096 × 4 096 pixels au maximum, sans réduire leur résolution. Pour cet assemblage, les coordonnées UV doivent rester entre 0 et 1. Le Mapper essaie les profils de matériau compatibles avec les trois niveaux de détail. À chaque niveau, le compilateur compare les positions, les normales, les UV et les triangles aux données transmises au convertisseur. Il relit aussi le maillage après l’ajout de la texture et peut générer jusqu’à 16 volumes simples par ressource. Ce profil refuse les matériaux transparents. Il garde la couleur des surfaces émissives et omet leur éclairage.
+
+Le profil Xbox Series 1.0.2.1 accepte au maximum 125 variantes de modèle ou de taille et 8 192 opérations par export. Un ajout, un masquage ou un remplacement compte comme une opération. Les ressources et les placements sont limités à 512 Mio. Le Mapper refuse le dossier si le paquet dépasse ces limites. Le chargeur peut maintenir 256 placements actifs à proximité et demande une distance d’affichage de 145 m. Le décor et le chargement du secteur influencent la visibilité réelle.
+
+Le Mapper calcule les volumes de collision à partir des faces rendues. Pour les parties courbes ou coudées, il compare trois axes de découpe et retient les boîtes qui réduisent le volume de collision. En mode Histoire sur VODKA d’origine, un export de 8 192 placements sur 64 secteurs a chargé 128 objets et 125 variantes par visite sur deux secteurs. Les 75 contrôles de collision ont réussi sur le parcours A–D–A. Lors d’un autre essai, un cône configuré comme destructible est resté absent après le retour dans son secteur. Les captures dégagées du cône et des panneaux à environ 5, 30 et 70 m montrent une silhouette conservée pour ces modèles.
+
+Après avoir déplacé des props, réexporte dans le même dossier parent. Le Mapper peut réutiliser les ressources du dernier export si leurs empreintes, les fichiers de jeu et les outils de conversion correspondent. Il réécrit les placements et vérifie le nouveau paquet avant publication.
+
+### Streamer une modification de façade
+
+Quand le mapping contient une ouverture, le dialogue d’export propose **Streamer les façades (expérimental)**. Cette option utilise le profil VODKA Xbox Series 1.0.2.1 et les archives déjà installées. L’export peut contenir uniquement les ressources de façade, ou les combiner avec des props personnalisés. La préparation RPF reste le choix proposé par défaut.
+
+Le Mapper recherche le dictionnaire `vocabulary.txt` dans le dossier `Kit-Props-Custom-VODKA/bin/stream/names/` ou dans le dossier de noms OpenRage configuré pour le poste qui crée le mapping. Une ressource stock dont le nom et l’empreinte sont inconnus est refusée. Le kit vérifie les ressources déjà exportées à partir de leur lien avec le jeu installé.
+
+Si l’ouverture donne sur une zone sans sol, importe un plancher et active **Collision en jeu** pour créer un appui. Dans le scénario DS24, les rayons ont confirmé le plancher au seuil et à l’intérieur. Le joueur a traversé l’ouverture à pied en conservant la même hauteur.
+
+### Démarrer un test sans intervention
+
+Ajoute `-DemarrageAutomatique` à l’appel de `scripts/launch-prop-mapping.ps1`. Installe une version de FFmpeg qui propose `gfxcapture` et garde la session Windows ouverte et déverrouillée. La reconnaissance de texte intégrée à Windows doit être disponible. Le lanceur reconnaît le sélecteur du profil **PLAYER**, ramène la fenêtre VODKA au premier plan si nécessaire, puis envoie Entrée. Il attend ensuite que MapLoader confirme le chargement du paquet. Le journal `demarrage-*.log` se trouve dans le dossier préparé.
 
 ### Le dossier à transmettre
 
 - **Jouer avec ce mapping.bat** lance la carte. Garde tous les autres fichiers à côté, dont `Lancer le mapping.ps1`.
-- `mapping.rmp` et `manifest.json` décrivent les placements et les fichiers à vérifier. Les `.rpfmod` et `props-albedo.png` accompagnent les façades ou les props GLB lorsqu’ils sont présents.
+- `mapping.rmp` contient les placements. `manifest.json` liste les fichiers, leurs tailles et leurs empreintes. Laisse `stream/` et son contenu au même emplacement. Si ton export contient des `.rpfmod` et des images PNG, garde-les également.
 
 > **À envoyer** · Compresse `Mon mapping - Export` en ZIP. Si ton ami découvre le Mapper, envoie-lui aussi le dossier `Kit-Props-Custom-VODKA` complet, `bin/` compris. Garde ton projet `.json` pour les prochaines modifications.
 
@@ -34,7 +56,7 @@ L’export réutilise le même modèle pour tous les placements à la même tail
 
 - **VODKA** · Garde ton installation d’origine à son emplacement habituel. Utilise une version acceptée par le kit, par exemple la version officielle **0.7.0**. Teste le mode Histoire une fois, puis ferme le jeu. Repère le fichier `vodka.exe`.
 - **Jeu** · Repère le dossier de ton jeu **Xbox Series 1.0.2.1** qui contient `game_scarlett_master.exe` et `levels.rpf`.
-- **Kit** · Place le dossier `Kit-Props-Custom-VODKA` complet dans un dossier de ton choix, par exemple `D:\GTA6Mapper`. Vérifie que le kit contient son dossier `bin`. Si tu as téléchargé uniquement les sources du dépôt, demande le dossier `bin` du kit à la personne qui t’a donné le mapping. Le kit suffit pour jouer à un mapping déjà exporté. Pour les props configurables de la version 3.2.4, utilise le kit avec **MapLoader 7** dans le dossier **bin**.
+- **Kit** · Place le dossier `Kit-Props-Custom-VODKA` complet où tu veux, par exemple dans `D:\GTA6Mapper`. Le kit suffit pour jouer à un mapping déjà exporté. Pour un export avec `stream/`, utilise la version du kit qui contient `bin/stream/`. Si tu as téléchargé les sources seules, demande le kit complet à l’auteur du mapping.
 
 ### 2. Lance le mapping reçu
 
@@ -52,6 +74,10 @@ L’export réutilise le même modèle pour tous les placements à la même tail
 - `-DossierJeu` indique le dossier qui **contient** `levels.rpf`.
 - `-Vodka` indique le **chemin complet du fichier** `vodka.exe` que tu utilises déjà.
 
-> **Premier lancement** · Si le mapping comporte des props GLB ou des façades, prévois environ **75 Gio libres** sur le disque du kit. Le lanceur prépare une copie locale et vérifie les ressources. Pour des placements seuls, il utilise directement les archives du jeu.
+Le lanceur vérifie le paquet et réutilise les archives installées pour les placements seuls et les exports avec `stream/`. Les exports avec `.rpfmod` peuvent demander environ **80 Gio libres** pour la copie préparée et les textures.
 
-Une fois VODKA ouvert, charge le **mode Histoire** et rejoins la zone du mapping. Pour revenir au jeu habituel, ferme cette session puis lance VODKA comme d’habitude.
+Si le lanceur VODKA possède déjà un cache graphique configuré, le kit peut le réutiliser au démarrage. Garde ce cache pour tester un mapping. Un cache vide est surtout utile pour mesurer un premier lancement à froid.
+
+Pour vérifier l’installation et le paquet hors jeu, ajoute `-VerificationSeule` à la commande. Lors du premier lancement en streaming, le lanceur peut copier ta progression dans le profil privé du mapping s’il retrouve le dossier de données VODKA associé à ce jeu. Les sessions suivantes reprennent la progression de ce profil privé.
+
+Une fois VODKA ouvert, charge le **mode Histoire** et rejoins la zone du mapping. Pour revenir à ton profil habituel, ferme cette session puis lance VODKA comme d’habitude.

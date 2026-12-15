@@ -48,6 +48,16 @@ Pour revenir à ta partie habituelle, ferme cette session puis ouvre le lanceur 
 
 ## Lancer un mapping exporté
 
-Pour les exports configurables du Mapper 3.2.4, utilise le kit complet avec **MapLoader 7** dans **bin**. Le réglage de collision et la destructibilité suivent chaque placement lors du rechargement du secteur.
+Pour un export à plusieurs textures, utilise le kit complet avec `MapLoader-v3.asi` et `facade-native.exe` compatibles avec le format 3. Le réglage de collision et la destructibilité suivent chaque placement lors du rechargement du secteur. Les anciens exports configurables restent jouables avec `MapLoader.asi`.
 
-Le raccourci **Jouer avec ce mapping.bat** se trouve dans le dossier exporté. Il appelle les scripts `Preparer.ps1` et `Lancer.ps1` du kit. Le `bin/` du kit complet contient `ViceHook.dll` et `MapLoader.asi`, ainsi que les outils de préparation `facade-native.exe` et `openrage-cli-facade.exe` pour les paquets avec ressources. [Commande et exemples de chemins](../docs/26_GUIDE_EXPORT_VODKA.md#sur-un-nouveau-pc).
+Le raccourci **Jouer avec ce mapping.bat** se trouve dans le dossier exporté. Il appelle les scripts du kit et demande le chemin de ton `vodka.exe` si tu ne l’as pas donné. Garde l’ensemble des fichiers du mapping dans le même dossier. [Commande et exemples de chemins](../docs/26_GUIDE_EXPORT_VODKA.md#sur-un-nouveau-pc)
+
+## Paquets de ressources streamées
+
+Un export de props personnalisés sans modification de façade produit un `mapping.rmp`, un `manifest.json` et un dossier `stream/`. La texture est incluse dans le `.zdr` du modèle. Plusieurs exemplaires de même modèle et de même taille partagent ce fichier. Les `.ztyp` associent ces modèles aux registres vérifiés du jeu.
+
+Garde le dossier `stream/` avec le manifeste et les placements. Ouvre **Jouer avec ce mapping.bat** depuis le dossier exporté. Ce mode utilise le kit de streaming fourni séparément et la version de VODKA vérifiée pour Xbox Series 1.0.2.1. Le lanceur réutilise le répertoire du port sélectionné pour ses fichiers d'origine et ouvre le jeu depuis un bac identifié par la révision du mapping. Une copie de l'exécutable, vérifiée par empreinte, permet d'isoler le chargement du mapping. Pour revenir à un jeu sans ce mapping, ferme le bac et démarre ton VODKA installé.
+
+Les modules vérifiés du kit sont `vise_core.dll`, `vise-vfs.asi`, `mapper-vise-bootstrap.dll`, `ViceHook.dll` et `MapLoader.asi`. Le kit fournit aussi les deux profils VISE et le validateur `facade-native.exe` dans `Kit-Props-Custom-VODKA/bin/stream/`. Le contenu du dossier de mapping se limite aux données et à son script de lancement. Les configurations du bac gardent la redirection des archives RPF désactivée. VISE est épinglé à la version 0.6.0, commit `e3be05ee3bf494edc08623b4a35f9392225013b2`. [Licence VISE](licences/VISE-MIT.txt)
+
+L’option `-VerificationSeule` contrôle le paquet, la build et l’exécutable sans démarrer VODKA. Lors du premier lancement en streaming, le kit peut copier la progression du profil configuré pour le même jeu vers le bac. Si le bac contient déjà une progression, le lanceur utilise celle du bac. Le kit vérifie les empreintes des fichiers copiés. Un bac existant garde le chargeur vérifié lors de sa création. Le kit fournit le chargeur actuel lors de la préparation d’un nouveau bac.

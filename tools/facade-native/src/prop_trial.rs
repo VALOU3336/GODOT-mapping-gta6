@@ -114,7 +114,7 @@ fn fit_drawable_slot(sections: &mut Rpf9Sections, original: &Rpf9Sections) -> Re
     Ok(())
 }
 
-fn virtual_ptr(data: &[u8], field: usize) -> Result<usize> {
+pub(super) fn virtual_ptr(data: &[u8], field: usize) -> Result<usize> {
     let word = data.get(field..field + 8).ok_or("Pointeur de texture hors de la section virtuelle")?;
     let address = u64::from_le_bytes(word.try_into()?);
     let target = address.checked_sub(VIRTUAL_ADDRESS).filter(|&p| p < data.len() as u64)
@@ -212,6 +212,18 @@ pub(super) fn export_prop_bundle(source: &Path, exe: &Path, converted: &Path, vo
 }
 
 pub(super) fn apply_collision_rows(sections: &mut Rpf9Sections, volumes: &Path) -> Result<()> {
+    apply_profile_collision_rows(sections, volumes, false)
+}
+
+pub(super) fn apply_profile_collision_rows(sections: &mut Rpf9Sections, volumes: &Path, solid_filter: bool) -> Result<()> {
+    apply_collision_rows_with(sections, volumes, solid_filter, false)
+}
+
+pub(super) fn apply_stream_collision_rows(sections: &mut Rpf9Sections, volumes: &Path) -> Result<()> {
+    apply_collision_rows_with(sections, volumes, true, true)
+}
+
+fn apply_collision_rows_with(sections: &mut Rpf9Sections, volumes: &Path, solid_filter: bool, grow: bool) -> Result<()> {
     if fs::metadata(volumes)?.len() > 4096 {
         return Err("Fichier de collisions trop grand".into());
     }
@@ -225,12 +237,23 @@ pub(super) fn apply_collision_rows(sections: &mut Rpf9Sections, volumes: &Path) 
     }).collect::<Result<Vec<_>>>()?;
 
     let holder = BoundHolder::Drawable;
-    let original = holder.read(&sections)?;
-    let boxes = original.children.iter().filter(|child| matches!(child.bound, Some(Ok(ChildBound::Box { .. })))).count();
-    if rows.is_empty() || rows.len() > boxes {
-        return Err("Le lot ne tient pas dans les volumes de collision du donneur".into());
+    let original = holder.read(sections)?;
+    let is_box = |child: &BoundChild| matches!(child.bound, Some(Ok(ChildBound::Box { .. })));
+    let boxes = original.children.iter().filter(|child| is_box(child)).count();
+    let capacity = if grow { 16 } else { boxes };
+    if rows.is_empty() || rows.len() > capacity || boxes == 0 {
+        return Err("Le lot ne tient pas dans les volumes de collision de la ressource".into());
     }
-    let mut remaining = boxes;
+    let original = if rows.len() > boxes {
+        let template = original.children.iter().position(is_box).ok_or("Gabarit de volume absent")?;
+        for _ in boxes..rows.len() {
+            reshape_bound_body(sections, holder, &BoundReshape::CopyChild { child: template })?;
+        }
+        holder.read(sections)?
+    } else {
+        original
+    };
+    let mut remaining = boxes.max(rows.len());
     for (index, child) in original.children.iter().enumerate().rev() {
         let is_box = matches!(child.bound, Some(Ok(ChildBound::Box { .. })));
         if !is_box || remaining > rows.len() {
@@ -239,14 +262,22 @@ pub(super) fn apply_collision_rows(sections: &mut Rpf9Sections, volumes: &Path) 
         }
     }
     let mut edited = holder.read(&sections)?;
+    const SOLID_FLAGS: [u64; 2] = [0x3e, 0x0020_07f3_3e40];
     for (child, (low, high)) in edited.children.iter_mut().zip(rows.iter().copied()) {
         set_bench_box(child, low, high)?;
+        if solid_filter {
+            if child.flags.is_none() { return Err("Le volume ne fournit pas de filtre de collision remplaçable".into()); }
+            child.flags = Some(SOLID_FLAGS);
+        }
     }
     fit_composite_box(&mut edited)?;
     write_drawable_bound(&mut sections.virtual_section, &sections.physical, &edited)?;
     let back = holder.read(&sections)?;
     if back.children.len() != rows.len() || back.box_min != edited.box_min || back.box_max != edited.box_max {
         return Err("Les volumes du lot diffèrent après relecture".into());
+    }
+    if solid_filter && back.children.iter().any(|child| child.flags != Some(SOLID_FLAGS)) {
+        return Err("Le filtre de collision diffère après relecture".into());
     }
     println!("{} volumes de collision relus", rows.len());
     Ok(())

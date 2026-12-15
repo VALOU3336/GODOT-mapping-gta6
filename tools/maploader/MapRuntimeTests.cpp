@@ -20,10 +20,13 @@ struct FakeGame {
     bool scene = true;
     bool can_create = true;
     bool can_remove = true;
+    bool defer_remove = false;
     bool broken = false;
     bool prop_destroyed(EntityRef, const Spawn&) const { return broken; }
     std::unordered_set<uint64_t> owned;
+    std::unordered_set<uint64_t> pending_removals;
     std::vector<std::string> events;
+    std::vector<std::string> reports;
     uint64_t next = 0;
     bool model_ready(uint64_t) const { return loaded; }
     bool collision_ready(Point) const { return scene; }
@@ -40,10 +43,20 @@ struct FakeGame {
     bool remove(EntityRef ref, const Spawn&) {
         if (!can_remove) return false;
         events.push_back("remove");
+        if (defer_remove) {
+            pending_removals.insert(ref.a);
+            return false;
+        }
         owned.erase(ref.a);
         return true;
     }
-    void report(std::string_view, const std::string&) {}
+    void finish_removals() {
+        for (auto ref : pending_removals) owned.erase(ref);
+        pending_removals.clear();
+    }
+    void report(std::string_view name, const std::string& id) {
+        reports.push_back(std::string(name) + " " + id);
+    }
 };
 
 const std::string hide = "H w1 veg_pot_areca_palm_sml_01 -1172.756226 214.513779 0.937062 0.9\n";
@@ -132,6 +145,9 @@ int main(int argc, char** argv) {
         check(!parse(v2 + prop + "1 2 145\n", false).error.empty(), "reject unknown damage setting");
         check(!parse(v2 + prop + "1 1 400\n", false).error.empty(), "reject excessive render distance");
         check(!package(prop + "1 0 145\n").error.empty(), "older format rejects a configurable prop");
+        const auto exact = parse(std::string("MAPLOADER_WORLD 3\n") + prop + "1 0 145\n", false);
+        check(exact.error.empty() && exact.entries.size() == 1 && exact.entries[0].spawn->prop
+            && exact.entries[0].spawn->prop->exact_pivot, "version 3 props use their mapping pivot");
         FakeGame game;
         game.scene = false;
         Runtime runtime;
@@ -149,6 +165,122 @@ int main(int argc, char** argv) {
         runtime.tick(game, {0, 0, 0});
         runtime.tick(game, near);
         check(game.events == std::vector<std::string>{"create","remove","create","remove"}, "destroyed props stay absent after a sector reload");
+    }
+    {
+        std::string dense = "MAPLOADER_WORLD 3\n";
+        for (size_t i = 0; i < spawn_budget + 2; ++i) {
+            dense += "P dense" + std::to_string(i) +
+                " 7093332492623251408 -1171.25 215 1.0 0 0 prop_barrier_windsock_01a 1 0 145\n";
+        }
+        auto package = parse(dense, false);
+        check(package.error.empty() && package.entries.size() == spawn_budget + 2, "parse a dense resource sector");
+        FakeGame game;
+        Runtime runtime;
+        runtime.replace(std::move(package.entries));
+        runtime.tick(game, near);
+        check(game.owned.size() == prop_changes_per_tick, "resource props are created in a bounded batch");
+        for (size_t i = 0; i < spawn_budget; ++i) runtime.tick(game, near);
+        check(game.owned.size() == spawn_budget, "batched creation respects the active prop budget");
+        runtime.tick(game, {0, 0, 0});
+        check(game.owned.size() == spawn_budget - prop_changes_per_tick, "leaving a sector removes a bounded batch of owned props");
+        for (size_t i = 0; i < spawn_budget; ++i) runtime.tick(game, {0, 0, 0});
+        runtime.tick(game, near);
+        check(game.owned.size() == prop_changes_per_tick, "returning to a sector recreates props in batches");
+
+        for (size_t i = 0; i < spawn_budget; ++i) runtime.tick(game, near);
+        auto revised = parse(dense, false).entries;
+        for (auto& entry : revised) entry.id.insert(0, "revised-");
+        runtime.replace(std::move(revised));
+        game.can_remove = false;
+        game.events.clear();
+        runtime.tick(game, near);
+        check(game.owned.size() == spawn_budget && game.events.empty(),
+            "an active prop awaiting removal still occupies its slot after a revision");
+        game.can_remove = true;
+        for (size_t i = 0; i < spawn_budget * 2; ++i) runtime.tick(game, near);
+        check(game.owned.size() == spawn_budget, "the revised sector uses slots released by the old props");
+    }
+    {
+        std::string crossing = "MAPLOADER_WORLD 3\n";
+        const auto model = std::string(" 7093332492623251408 ");
+        const auto tail = std::string(" 0 0 prop_barrier_windsock_01a 1 0 145\n");
+        const size_t sector_size = spawn_budget / 2;
+        for (size_t i = 0; i < sector_size; ++i) {
+            crossing += "P west" + std::to_string(i) + model + "0 0 0" + tail;
+            crossing += "P east" + std::to_string(i) + model + "400 0 0" + tail;
+        }
+        FakeGame game;
+        Runtime runtime;
+        runtime.replace(parse(crossing, false).entries);
+        const Point west{0, 0, 0};
+        const Point east{400, 0, 0};
+        for (size_t i = 0; i < sector_size; ++i) runtime.tick(game, west);
+        game.reports.clear();
+        runtime.tick(game, east);
+        check(game.owned.size() == sector_size + prop_changes_per_tick
+            && std::count_if(game.reports.begin(), game.reports.end(), [](const auto& event) {
+                return event.starts_with("addition created east");
+            }) == prop_changes_per_tick, "nearby solid props are created on the first tick of a sector crossing");
+        for (size_t i = 0; i < sector_size; ++i) runtime.tick(game, east);
+        game.reports.clear();
+        runtime.tick(game, west);
+        check(game.owned.size() == sector_size + prop_changes_per_tick
+            && std::count_if(game.reports.begin(), game.reports.end(), [](const auto& event) {
+                return event.starts_with("addition created west");
+            }) == prop_changes_per_tick, "nearby solid props are recreated on the first tick back");
+        for (size_t i = 0; i < sector_size; ++i) runtime.tick(game, west);
+        check(game.owned.size() == sector_size, "departed props are released as local creation finishes");
+    }
+    {
+        std::string dense = "MAPLOADER_WORLD 3\n";
+        const auto model = std::string(" 7093332492623251408 ");
+        const auto tail = std::string(" 0 0 prop_barrier_windsock_01a ");
+        for (size_t i = 0; i < spawn_budget; ++i) {
+            dense += "P far" + std::to_string(i) + model + "0 0 0" + tail + "0 0 145\n";
+        }
+        for (int i = 0; i < 3; ++i) {
+            dense += "P close" + std::to_string(i) + model + "106 " + std::to_string(i) + " 0" + tail + "1 0 145\n";
+        }
+        FakeGame game;
+        Runtime runtime;
+        runtime.replace(parse(dense, false).entries);
+        for (size_t i = 0; i < spawn_budget; ++i) runtime.tick(game, {0, 0, 0});
+        game.events.clear();
+        game.scene = false;
+        runtime.tick(game, {100, 0, 0});
+        check(game.owned.size() == spawn_budget && game.events.empty(), "saturated sector keeps distant props while nearby collision loads");
+        game.scene = true;
+        game.can_remove = false;
+        for (int i = 0; i < 6; ++i) runtime.tick(game, {100, 0, 0});
+        check(game.owned.size() == spawn_budget && game.events.empty(), "failed removal does not exceed the active prop budget");
+        game.can_remove = true;
+        runtime.tick(game, {100, 0, 0});
+        check(game.events == std::vector<std::string>{"remove", "create", "remove", "create"}
+            && game.owned.size() == spawn_budget, "closer props take two prepared slots per cycle in a saturated sector");
+        game.events.clear();
+        runtime.tick(game, {100, 0, 0});
+        check(game.events == std::vector<std::string>{"remove", "create"} && game.owned.size() == spawn_budget,
+            "remaining nearby prop is picked up on the next cycle");
+        game.events.clear();
+        runtime.tick(game, {49, 0, 0});
+        check(game.events.empty(), "small changes in relative distance do not churn active props");
+        runtime.tick(game, {0, 0, 0});
+        check(game.events == std::vector<std::string>{"remove", "create", "remove", "create"}
+            && game.owned.size() == spawn_budget, "returning prioritizes the original nearby placements again");
+
+        runtime.tick(game, {0, 0, 0});
+        game.defer_remove = true;
+        game.events.clear();
+        game.reports.clear();
+        runtime.tick(game, {100, 0, 0});
+        check(game.events == std::vector<std::string>{"remove"} && game.owned.size() == spawn_budget,
+            "asynchronous deletion waits for a slot before creating the nearer prop");
+        game.finish_removals();
+        game.events.clear();
+        runtime.tick(game, {0, 0, 0});
+        check(game.events == std::vector<std::string>{"create"} && game.owned.size() == spawn_budget
+            && std::any_of(game.reports.begin(), game.reports.end(), [](const auto& event) { return event.starts_with("distant prop released far"); }),
+            "a prop released asynchronously is available immediately on return");
     }
     if (argc == 2) {
         std::ifstream file(argv[1], std::ios::binary);

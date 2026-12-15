@@ -39,6 +39,7 @@ struct PropSettings {
     bool collision{};
     bool damageable{};
     int draw_distance{};
+    bool exact_pivot{};
     bool operator==(const PropSettings&) const = default;
 };
 
@@ -146,10 +147,12 @@ inline ParseResult parse(const std::string& input, bool legacy) {
     std::string line;
     size_t number = 0;
     bool configurable = false;
+    bool exact_pivot = false;
     if (!legacy) {
         if (!std::getline(lines, line)) return {{}, "missing package header"};
         if (!line.empty() && line.back() == '\r') line.pop_back();
-        configurable = line == "MAPLOADER_WORLD 2";
+        exact_pivot = line == "MAPLOADER_WORLD 3";
+        configurable = exact_pivot || line == "MAPLOADER_WORLD 2";
         if (!configurable && line != header) return {{}, "unknown package version"};
         ++number;
     }
@@ -196,7 +199,7 @@ inline ParseResult parse(const std::string& input, bool legacy) {
                     if (!(fields >> collision >> damageable >> distance) || spawn.type != 0 ||
                         (collision != 0 && collision != 1) || (damageable != 0 && damageable != 1) ||
                         distance < 30 || distance > 155) return invalid();
-                    spawn.prop = PropSettings{collision != 0, damageable != 0, distance};
+                    spawn.prop = PropSettings{collision != 0, damageable != 0, distance, exact_pivot};
                 }
                 entry.spawn = std::move(spawn);
             } else if (kind != "H") {

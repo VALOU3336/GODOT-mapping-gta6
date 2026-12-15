@@ -62,6 +62,7 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 	var skipped := PackedStringArray()
 	var props := []
 	var prop_errors := PackedStringArray()
+	var stock_dependencies := {}
 	var masks := 0
 	var swaps := 0
 	for o in doc.objects:
@@ -96,6 +97,8 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 		var heading := fposmod(float(o.rot), 360.0)
 		var row := spawn_text(key, o.pos, heading, 1 if o.type == "vehicle" else 0, model)
 		lines.append("A a%s %s" % [str(o.id).sha256_text().left(24), row])
+		stock_dependencies[model.to_lower()] = true
+		stock_dependencies[key] = true
 		legacy.append(row)
 		placements.append({"id": placements.size() + 1, "model": model, "pos": o.pos, "rot": heading})
 
@@ -135,6 +138,7 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 		if mask_only:
 			if emitted_masks.has(origin_text): continue
 			lines.append("H %s %s" % [runtime_id, origin_text])
+			stock_dependencies[model] = true
 			emitted_masks[origin_text] = true
 			masks += 1
 			continue
@@ -159,11 +163,15 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 		var new_name := model if replacement == "" else replacement
 		var cap := rad_to_deg(pose.basis.get_euler().y)
 		lines.append("R %s %s %s" % [runtime_id, origin_text, spawn_text(key, destination, cap, 0, new_name)])
+		stock_dependencies[model] = true
+		stock_dependencies[new_name.to_lower()] = true
+		if key != "0": stock_dependencies[key] = true
 		swaps += 1
 	var error := "" if lines.size() + int(not props.is_empty()) <= MAX_ENTRIES + 1 else "Le chargeur accepte 8 192 opérations par export."
 	if not prop_errors.is_empty(): error = "\n".join(prop_errors)
 	return {"package": "\n".join(lines) + "\n", "placements": placements, "legacy": "\n".join(legacy) + ("\n" if not legacy.is_empty() else ""),
-		"masks": masks, "swaps": swaps, "skipped": skipped, "props": props, "error": error, "count": lines.size() - 1}
+		"masks": masks, "swaps": swaps, "skipped": skipped, "props": props, "stock_dependencies": stock_dependencies,
+		"error": error, "count": lines.size() - 1}
 
 static func upright(basis: Basis) -> bool:
 	return basis.y.distance_to(Vector3.UP) < 0.015 and absf(basis.x.y) < 0.015 and absf(basis.z.y) < 0.015 		and absf(basis.x.length() - 1.0) < 0.015 and absf(basis.z.length() - 1.0) < 0.015 		and absf(basis.determinant() - 1.0) < 0.035

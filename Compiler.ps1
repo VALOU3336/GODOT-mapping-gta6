@@ -22,7 +22,7 @@ Write-Host 'Import des ressources Godot...'
 if ($LASTEXITCODE -ne 0) { throw "Echec de l'import Godot ($LASTEXITCODE)." }
 
 if ($Tester) {
-    foreach ($test in @('runtime_export', 'custom_prop_library', 'custom_prop_size', 'folder_export')) {
+    foreach ($test in @('runtime_export', 'custom_prop_library', 'custom_prop_size', 'prop_bundle_geometry', 'folder_export')) {
         Write-Host "Verification - $test"
         & $godot --headless --path $project --script "res://tests/$test.gd" -- --test-mode --no-live
         if ($LASTEXITCODE -ne 0) { throw "Echec des tests $test ($LASTEXITCODE)." }

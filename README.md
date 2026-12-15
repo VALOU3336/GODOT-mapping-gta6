@@ -1,13 +1,13 @@
 # GODOT-mapping-gta6
 
-Sources de **GTA6 Mapper 3.2.4**, l’éditeur Godot de mappings pour GTA VI. L’éditeur permet de placer des props, de modifier des éléments existants et d’exporter les placements et les ouvertures compatibles vers un dossier.
+Sources de **GTA6 Mapper 3.3.0**, l’éditeur Godot de mappings pour GTA VI. L’éditeur permet de placer des props, de modifier des éléments existants et d’exporter les placements et les ouvertures compatibles vers un dossier.
 
 ## Exporter ou jouer sur un nouveau PC
 
 - **Tu crées le mapping** · Dans le Mapper, utilise **Projet → Exporter vers un dossier…** et partage le dossier `Mon mapping - Export` entier. [Guide d’export](docs/26_GUIDE_EXPORT_VODKA.md#sur-le-pc-qui-crée-le-mapping)
 - **Tu as reçu un mapping** · Utilise ton VODKA d’origine, les fichiers de ton jeu et le kit complet. Le guide indique comment choisir leurs chemins sur ton PC et lancer la carte avec le `.bat` de l’export. [Premier lancement sur un nouveau PC](docs/26_GUIDE_EXPORT_VODKA.md#sur-un-nouveau-pc)
 
-[Guide PDF à partager](docs/guide-export-vodka.pdf).
+[Guide PDF à partager pour la version 3.2.4](docs/guide-export-vodka.pdf).
 
 ## Où trouver les fichiers
 
@@ -28,11 +28,11 @@ Place le modèle puis sélectionne-le dans la scène. Dans **Taille du prop**, r
 
 La **Caisse Kenney** incluse permet d’essayer le réglage sans importer de modèle. **Tester en jeu** dans l’inspecteur utilise le bac de développement local lorsqu’il est disponible. Le kit permet aussi de préparer une galerie avec la caisse, le seau et le panneau directionnel. [Guide du kit VODKA](Kit-Props-Custom-VODKA/README.md) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
 
-**Exporter vers un dossier…** produit les placements, les données de rendu et de collision, ainsi que l’atlas nécessaire. L’export configurable réutilise une ressource par modèle et par taille. Ce profil accepte trois variantes de modèle ou de taille avec un atlas diffuse commun. Les placements peuvent être répartis sur plusieurs secteurs. L’export groupé reste disponible pour les projets compatibles qui utilisent les réglages par défaut. [Guide des props et de l’export](docs/26_GUIDE_EXPORT_VODKA.md).
+**Exporter vers un dossier…** produit les placements, les données de rendu et de collision et les textures diffuses. Un mapping de props utilise le dossier `stream/`. Tous les exemplaires d’un même GLB à la même taille partagent leur ressource, y compris d’un secteur à l’autre. En mode Histoire, un paquet de 8 192 placements et 125 variantes issues de 13 GLB a affiché 128 objets à chaque visite sur le parcours A–D–A. Les 75 contrôles de collision ont réussi. [Guide des props et de l’export](docs/26_GUIDE_EXPORT_VODKA.md)
 
-Sources de [MapLoader 7 et instructions de compilation](tools/maploader/).
+Sources de [MapLoader et instructions de compilation](tools/maploader/).
 
-Clique sur **Lancer avec VODKA** après l’export. Le lanceur sélectionne le `vodka.exe` d’origine et vérifie son empreinte et la build Xbox Series 1.0.2.1. Les placements seuls utilisent les archives installées. Les props et les façades utilisent une copie privée de `levels.rpf` dont les tables signées sont vérifiées. Prévois environ 75 Gio au premier lancement d’un paquet de ressources. [Lancer un dossier exporté sur un autre PC](Kit-Props-Custom-VODKA/README.md#lancer-un-mapping-exporté).
+Clique sur **Lancer avec VODKA** après l’export et indique le chemin de ton `vodka.exe` d’origine. Le lanceur vérifie son empreinte et la build Xbox Series 1.0.2.1. Les placements seuls et les paquets `stream/` utilisent les archives installées en lecture seule. Les paquets `.rpfmod` préparent une copie vérifiée de `levels.rpf` et peuvent demander environ 80 Gio. [Lancer un dossier exporté sur un autre PC](Kit-Props-Custom-VODKA/README.md#lancer-un-mapping-exporté)
 
 ## 1. Compiler le mappeur sous Windows x64
 
@@ -90,7 +90,7 @@ En cas d’erreur Vulkan au démarrage, lance `& '.\Lancer le mappeur compile.ba
 | Prévisualiser les props et préparer le catalogue 3D | Décompresse l’archive Windows x64 de ViceRPF **0.3.0** dans `tools/vicerpf/vicerpf-v0.3.0-windows-x64/`. Garde `vicerpf.exe` et `vicerpf_mods.dll` dans ce dossier. [ViceRPF 0.3.0](https://github.com/0x000NULL/vicerpf/releases/tag/v0.3.0) |
 | Préparer les calques de référence SixNG | Place `sixng.exe` de l’archive Windows x64 **0.49.0** dans `tools/sixng/`. Ouvre **Outils → SixNG : préparer une zone…**. [SixNG 0.49.0](https://github.com/holdmysocks/SixNG/releases/tag/v0.49.0) |
 | Exporter les ouvertures de façade | Place `facade-native.exe` du kit dans `tools/facade-native/target/release/` ou recompile-le avec les étapes ci-dessous. |
-| Exporter les props personnalisés | Compile `facade-native.exe` avec `export-prop-bundle` et `merge-resource-overlays` puis place le `openrage-cli-facade.exe` du kit dans `tools/facade-native/target/release/`. Garde Godot 4.3 console dans `tools/godot/`. Pour jouer, ajoute les composants du kit VODKA. |
+| Exporter les props personnalisés | Place `facade-native.exe` dans `Kit-Props-Custom-VODKA/bin/stream/` et `openrage-cli-facade.exe` dans `Kit-Props-Custom-VODKA/bin/`. Le premier doit prendre en charge `pack-stream-prop`, `pack-stream-registries` et `verify-stream-package`. Garde Godot 4.3 console dans `tools/godot/` pour exporter depuis le projet Godot. Le Mapper Windows utilise son propre exécutable pour cette étape. |
 
 Pour améliorer la recherche de props par nom sur une installation neuve, construis une fois l’index ViceRPF avec le même chemin `$jeu`. Ses données sont enregistrées dans `%LOCALAPPDATA%\vicerpf`.
 
@@ -98,7 +98,7 @@ Pour améliorer la recherche de props par nom sur une installation neuve, constr
 & '.\tools\vicerpf\vicerpf-v0.3.0-windows-x64\vicerpf.exe' names build $jeu
 ```
 
-**Projet → Exporter vers un dossier…** produit `mapping.rmp`, `manifest.json` et, pour les ouvertures compatibles, `mapping.rpfmod` avec le maillage et la collision. VODKA, ViceHook et MapLoader servent ensuite à tester ces paquets en jeu.
+**Projet → Exporter vers un dossier…** produit `mapping.rmp`, `manifest.json` et les ressources du profil choisi. Le dialogue propose le streaming des façades compatibles en option expérimentale. Le profil a été testé en mode Histoire sur l’ouverture DS24, avec une collision de plancher ajoutée au mapping. [Guide des façades](docs/26_GUIDE_EXPORT_VODKA.md#streamer-une-modification-de-façade)
 
 ## Recompiler les outils Rust à partir du kit
 

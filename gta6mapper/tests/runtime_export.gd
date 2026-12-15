@@ -1,5 +1,8 @@
 extends SceneTree
 
+const PropModels = preload("res://scripts/prop_model_bundle.gd")
+const PropBundle = preload("res://scripts/prop_bundle.gd")
+
 var failed := 0
 
 func _initialize() -> void:
@@ -45,6 +48,23 @@ func run() -> void:
 		and absf(float(replacement_fields[11]) - 90.0) < 0.0001, "rotation and axes converted for replacement")
 	check(not export.package.contains("ss_13_wall") and not export.package.contains("Sol"), "unsupported and inactive operations never enter runtime package")
 	check(export.legacy.begins_with("7093332492623251408 ") and export.placements.size() == 1, "additions still exported in legacy shape")
+	check(export.stock_dependencies.has("prop_barrier_windsock_01a") and export.stock_dependencies.has("7093332492623251408")
+		and export.stock_dependencies.has("prop_am_bench_04a") and export.stock_dependencies.has("veg_pot_areca_palm_sml_01")
+		and not export.stock_dependencies.has("ss_13_wall"), "track stock additions, mask sources and both replacement models")
+	var shared := MapperDocument.new()
+	var hinge := original(shared, "c5c6e8ac", "Prop_AM_Gate_Res_06a_Hinge.#ft", Vector3(1, 2, 3))
+	shared.world_edits[hinge].hidden = true
+	var windsock := original(shared, "26232514", "prop_barrier_windsock_01a.#ft", Vector3(5, 6, 7))
+	shared.world_edits[windsock].removed = true
+	var shared_data := MapperRuntimeExport.build(shared, catalogue.by_name)
+	var shared_profiles := PropModels.available_profiles(shared_data.stock_dependencies)
+	check(shared_data.count == 2 and shared_profiles.size() == PropModels.profiles().size() - 2
+		and not shared_profiles.any(func(profile): return profile.name in ["prop_am_gate_res_06a_frame", "prop_barrier_windsock_01a"]),
+		"mask sources reserve their donor and shared texture aliases")
+	check(str(PropBundle.prepare("", "", "", shared_data).error).contains("déjà utilisé"),
+		"the grouped fallback also reserves a donor used by a world mask")
+	check(not PropModels.available_profiles({"7093332492623251408": true}).any(func(profile): return profile.name == "prop_barrier_windsock_01a"),
+		"the numeric stock key reserves the same resource")
 	var neighbour := original(MapperDocument.new(), "d14bcc1d", "veg_pot_areca_palm_sml_01.#ft", Vector3(-1172.66, 214.513779, 0.937062))
 	var nearby := {neighbour: {"id": neighbour, "base": MapperWorldEdit.make_record("d14bcc1d", "veg_pot_areca_palm_sml_01.#ft",
 		Transform3D(Basis.IDENTITY, Vector3(-1172.66, 0.937062, -214.513779)))}}

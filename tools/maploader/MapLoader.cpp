@@ -75,6 +75,12 @@ struct Game {
         };
         if (std::any_of(required.begin(), required.end(), [](auto id){return !nativeExists(id);})) return false;
         const auto& prop = *s.prop;
+        if (prop.exact_pivot) {
+            if (!nativeExists(0x53E25C7ADC65CCAEull) || !nativeExists(0x6C660BB25792A0F9ull)) return false;
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(created, game_point(s.at), FALSE, FALSE, FALSE, -1.f);
+            const auto placed = point(ENTITY::GET_ENTITY_COORDS(created, FALSE));
+            if (!valid(placed) || distance_squared(placed, s.at) > 0.02f * 0.02f) return false;
+        }
         const auto previous_lod = ENTITY::GET_ENTITY_LOD_DIST(created);
         ENTITY::SET_ENTITY_LOD_DIST(created, prop.draw_distance);
         ENTITY::FREEZE_ENTITY_POSITION(created, TRUE);
@@ -172,18 +178,23 @@ fs::path directory() {
 }
 
 struct FileStamp {
-    fs::file_time_type modified;
-    uintmax_t bytes{};
-    bool operator==(const FileStamp& o) const { return modified == o.modified && bytes == o.bytes; }
+    uint64_t modified{}, bytes{}, identity{};
+    DWORD volume{};
+    bool operator==(const FileStamp&) const = default;
 };
 
 std::optional<FileStamp> stamp(const fs::path& path) {
-    std::error_code error;
-    const auto modified = fs::last_write_time(path, error);
-    if (error) return std::nullopt;
-    const auto bytes = fs::file_size(path, error);
-    if (error) return std::nullopt;
-    return FileStamp{modified, bytes};
+    const auto file = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return std::nullopt;
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool read = GetFileInformationByHandle(file, &info) != FALSE;
+    CloseHandle(file);
+    if (!read || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return std::nullopt;
+    const auto join = [](DWORD high, DWORD low) { return (uint64_t(high) << 32) | low; };
+    // An atomic replacement can have the same size and timestamp as its predecessor.
+    return FileStamp{join(info.ftLastWriteTime.dwHighDateTime, info.ftLastWriteTime.dwLowDateTime),
+        join(info.nFileSizeHigh, info.nFileSizeLow), join(info.nFileIndexHigh, info.nFileIndexLow), info.dwVolumeSerialNumber};
 }
 
 class Source {

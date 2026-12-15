@@ -334,7 +334,15 @@ fn validate_overlay(original: &mut fs::File, exe: &Path, overlay: &overlay_forma
 }
 
 pub(super) fn merge_overlays(source: &Path, exe: &Path, first: &Path, second: &Path, out: &Path) -> Result<()> {
-    let overlay = open_overlay(first)?.merge(open_overlay(second)?)?;
+    combine_overlays(source, exe, out, [first, second])
+}
+
+pub(super) fn combine_overlays<'a>(source: &Path, exe: &Path, out: &Path, inputs: impl IntoIterator<Item = &'a Path>) -> Result<()> {
+    let mut inputs = inputs.into_iter();
+    let mut overlay = open_overlay(inputs.next().ok_or("Aucun paquet à combiner")?)?;
+    for path in inputs {
+        overlay = overlay.merge(open_overlay(path)?)?;
+    }
     validate_overlay(&mut fs::File::open(source)?, exe, &overlay)?;
     publish_compact(out, &overlay.encode())?;
     println!("{} blocs de façade et de props vérifiés", overlay.count());
@@ -389,29 +397,36 @@ pub(super) fn verify_materialized_overlay(source: &Path, addon: &Path, copy: &Pa
 pub(super) fn refresh_materialized_overlay(source: &Path, exe: &Path, prior: &Path, next: &Path, copy: &Path) -> Result<()> {
     let before = open_overlay(prior)?;
     let after = open_overlay(next)?;
-    if !before.same_ranges(&after) || copy.symlink_metadata()?.file_type().is_symlink() {
-        return Err("La révision suivante doit conserver les mêmes blocs dans une copie locale régulière".into());
+    if !copy.symlink_metadata()?.file_type().is_file() || source.canonicalize()? == copy.canonicalize()? {
+        return Err("La destination doit être une copie régulière distincte de l’archive d’origine".into());
     }
     let mut original = fs::File::open(source)?;
-    before.verify_source(&mut original)?;
-    let mut file = fs::OpenOptions::new().read(true).write(true).open(copy)?;
-    before.verify_applied(&mut file)?;
-    if before.verify_source(&mut file).is_ok() {
-        return Err("Le chemin vise une archive qui contient encore les blocs d’origine".into());
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
     }
+    let mut file = options.open(copy)?;
+    #[cfg(not(windows))]
+    file.try_lock()?;
     let keys = GtaViKeys::for_install_with(None, Some(exe))?.ok_or("Exécutable local incompatible avec l’archive")?;
-    for (start, end) in every_table_span(&mut original, &keys)? {
-        if after.intersects(start, usize::try_from(end - start)?) {
+    for (start, end) in compare_rpf_tables(&mut original, &mut file, &keys)? {
+        let length = usize::try_from(end - start)?;
+        if before.intersects(start, length) || after.intersects(start, length) {
             return Err("L’add-on touche une table RPF9 signée".into());
         }
     }
-    verify_rpf_tables(source, copy, exe)?;
-    if let Err(error) = after.write_blocks(&mut file).and_then(|_| file.sync_all())
+    let refresh = before.prepare_refresh(&after, &mut original, &mut file)?;
+    if let Err(error) = refresh.write(&mut file, false).and_then(|_| file.sync_all())
+        .and_then(|_| refresh.verify(&mut file, false))
         .and_then(|_| after.verify_applied(&mut file))
     {
-        before.write_blocks(&mut file)?;
-        file.sync_all()?;
-        before.verify_applied(&mut file)?;
+        if let Err(restore) = refresh.write(&mut file, true).and_then(|_| file.sync_all())
+            .and_then(|_| refresh.verify(&mut file, true)) {
+            return Err(format!("Échec de la révision ({error}) et de sa restauration ({restore})").into());
+        }
         return Err(error.into());
     }
     println!("{} blocs relus dans la nouvelle révision de la copie locale", after.count());

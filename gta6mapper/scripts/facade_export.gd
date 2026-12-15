@@ -111,13 +111,27 @@ static func run(root: String, source: String, rows: PackedStringArray) -> Dictio
 	return {"exported": true, "installed": true, "message": "Redémarre avec « Jouer avec le mapping.bat » pour charger les ouvertures." + notes}
 
 static func prepare(root: String, source: String, rows: PackedStringArray, output: String) -> Dictionary:
+	return compile_request(root, source, rows, output, "export-mapper-addon", "")
+
+static func prepare_stream(root: String, source: String, rows: PackedStringArray, output: String, native: String) -> Dictionary:
+	var names_dir := ""
+	for folder: String in [OS.get_environment("OPENRAGE_GTA6_NAMES"),
+			root.path_join("Kit-Props-Custom-VODKA/bin/stream/names"),
+			root.path_join("tools/openrage-facade-src/assets/gta6_names")]:
+		if not folder.is_empty() and FileAccess.file_exists(folder.path_join("vocabulary.txt")):
+			names_dir = folder
+			break
+	return compile_request(root, source, rows, output, "export-stream-facades", native, names_dir)
+
+static func compile_request(root: String, source: String, rows: PackedStringArray, output: String, command: String, native: String, names_dir := "") -> Dictionary:
 	var request := output + ".tsv"
 	var written := MapperDocument.write_atomic(request, "\n".join(rows) + "\n")
 	if written != OK:
 		if FileAccess.file_exists(request + ".tmp"): DirAccess.remove_absolute(request + ".tmp")
 		return {"code": written, "message": error_string(written), "notes": PackedStringArray()}
-	var args := PackedStringArray(["export-mapper-addon", source + "/levels.rpf", source + "/game_scarlett_master.exe", request, output])
-	var result := execute(root, args)
+	var args := PackedStringArray([command, source + "/levels.rpf", source + "/game_scarlett_master.exe", request, output])
+	if not names_dir.is_empty(): args.append(names_dir)
+	var result := execute(root, args, native)
 	DirAccess.remove_absolute(request)
 	return result
 
@@ -131,11 +145,15 @@ static func retire(root: String) -> Error:
 
 static func tool(root: String) -> String:
 	var release := root + RELEASE_TOOL
-	return release if FileAccess.file_exists(release) else root + DEBUG_TOOL
+	if FileAccess.file_exists(release): return release
+	var debug := root + DEBUG_TOOL
+	if FileAccess.file_exists(debug): return debug
+	var bundled := root.path_join("Kit-Props-Custom-VODKA/bin/facade-native.exe")
+	return bundled if FileAccess.file_exists(bundled) else release
 
-static func execute(root: String, args: PackedStringArray) -> Dictionary:
+static func execute(root: String, args: PackedStringArray, native := "") -> Dictionary:
 	var output := []
-	var code := OS.execute(tool(root), args, output, true)
+	var code := OS.execute(tool(root) if native.is_empty() else native, args, output, true)
 	var log := str(output[0]).strip_edges() if not output.is_empty() else ""
 	var message := "Outil de découpe natif indisponible ou interrompu."
 	var notes := PackedStringArray()

@@ -14,6 +14,11 @@ mod prop_model;
 mod resource_pack;
 mod overlay_format;
 mod survey;
+mod stream_registry;
+mod stream_model;
+mod stream_mesh_integrity;
+mod stream_resource;
+mod stream_facade;
 mod tequesta_export;
 mod visual_cut;
 
@@ -35,17 +40,24 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const EPSILON: f32 = 0.0005;
 
 fn verify_rpf_tables(source: &Path, copy: &Path, exe: &Path) -> Result<()> {
-    use or_io::container::rpf::{gta6_patch::every_table_span, GtaViKeys};
+    use or_io::container::rpf::GtaViKeys;
 
     let keys = GtaViKeys::for_install_with(None, Some(exe))?
         .ok_or("Clés d’archive absentes de l’exécutable local")?;
     let (mut original, mut patched) = (fs::File::open(source)?, fs::File::open(copy)?);
+    compare_rpf_tables(&mut original, &mut patched, &keys)?;
+    Ok(())
+}
+
+fn compare_rpf_tables(original: &mut fs::File, patched: &mut fs::File, keys: &or_io::container::rpf::GtaViKeys) -> Result<Vec<(u64, u64)>> {
+    use or_io::container::rpf::gta6_patch::every_table_span;
+
     let len = original.metadata()?.len();
     if patched.metadata()?.len() != len {
         return Err("Longueur différente pour la copie RPF9".into());
     }
-    let tables = every_table_span(&mut original, &keys)?;
-    if tables.is_empty() || every_table_span(&mut patched, &keys)? != tables {
+    let tables = every_table_span(original, keys)?;
+    if tables.is_empty() || every_table_span(patched, keys)? != tables {
         return Err("La disposition des tables RPF9 diffère dans la copie".into());
     }
     let (mut a, mut b) = (vec![0; 1 << 20], vec![0; 1 << 20]);
@@ -66,7 +78,7 @@ fn verify_rpf_tables(source: &Path, copy: &Path, exe: &Path) -> Result<()> {
         }
     }
     println!("Longueur RPF9 identique ({len} octets), {} en-têtes et tables imbriqués identiques ({total} octets comparés)", tables.len());
-    Ok(())
+    Ok(tables)
 }
 
 fn read(bytes: &[u8]) -> Result<Rpf9Sections> {
@@ -535,6 +547,9 @@ fn run(args: &[String]) -> Result<()> {
         (Some("merge-resource-overlays"), 6) => tequesta_export::merge_overlays(
             Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), Path::new(&args[5]),
         ),
+        (Some("combine-resource-overlays"), 5..=132) => tequesta_export::combine_overlays(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), args[4..].iter().map(Path::new),
+        ),
         (Some("refresh-materialized-overlay"), 6) => tequesta_export::refresh_materialized_overlay(
             Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]), Path::new(&args[5]),
         ),
@@ -545,7 +560,24 @@ fn run(args: &[String]) -> Result<()> {
         (Some("export-ds17-addon"), 4) => ds17_export::export(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3])),
         (Some("verify-ds17-addon"), 4) => ds17_export::verify(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3])),
         (Some("extract-prop-donor"), 6) => prop_model::extract(Path::new(&args[1]), Path::new(&args[2]), &args[3], &args[4], Path::new(&args[5])),
-        (Some("pack-prop-donor"), 8) => prop_model::pack(Path::new(&args[1]), Path::new(&args[2]), &args[3], &args[4], Path::new(&args[5]), Path::new(&args[6]), Path::new(&args[7])),
+        (Some("pack-prop-donor" | "pack-prop-textured"), 8) => prop_model::pack(Path::new(&args[1]), Path::new(&args[2]), &args[3], &args[4], Path::new(&args[5]), Path::new(&args[6]), Path::new(&args[7]), args[0] == "pack-prop-textured"),
+        (Some("pack-stream-prop"), 5 | 8) => stream_model::pack(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]),
+            (args.len() == 8).then(|| [Path::new(&args[5]), Path::new(&args[6]), Path::new(&args[7])]),
+        ),
+        (Some("verify-stream-package"), 5) => stream_registry::verify(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]),
+        ),
+        (Some("export-stream-facades"), 5 | 6) => stream_facade::export(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]),
+            args.get(5).map(Path::new),
+        ),
+        (Some("verify-stream-facades"), 4) => stream_facade::verify(
+            Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]),
+        ).map(|_| ()),
+        (Some("pack-stream-registries"), 4) => stream_registry::compile(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3])),
+        (Some("prop-resource-profiles"), 1) => { print!("{}", prop_model::PROFILES); Ok(()) },
+        (Some("verify-prop-bindings"), 5) => prop_model::verify_bindings(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4])),
         (Some("survey-facades"), 5) => survey::run(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4])),
         (Some("probe-bounds"), 8) => probe_bounds(Path::new(&args[1]), point(&args[2..5])?, point(&args[5..8])?),
         (Some("probe-drawable"), 9) => probe_drawable(Path::new(&args[1]), args[2].parse()?, point(&args[3..6])?, point(&args[6..9])?),
@@ -593,6 +625,7 @@ fn run(args: &[String]) -> Result<()> {
             "  materialize-resource-overlay <rpf-original> <exécutable-local> <addon.rpfmod> <nouvelle-archive.rpf>",
             "  verify-materialized-overlay <rpf-original> <addon.rpfmod> <copie-locale.rpf>",
             "  merge-resource-overlays <rpf-original> <exécutable-local> <premier.rpfmod> <second.rpfmod> <sortie.rpfmod>",
+            "  combine-resource-overlays <rpf-original> <exécutable-local> <sortie.rpfmod> <premier.rpfmod> [autres.rpfmod ...]",
             "  refresh-materialized-overlay <rpf-original> <exécutable-local> <ancien-addon.rpfmod> <nouvel-addon.rpfmod> <copie-locale.rpf>",
             "  export-mapper-addon <rpf-original> <exécutable-local> <lot.tsv> <nouvel-addon.rpfmod>",
             "  export-mapper-rt-test <rpf-original> <exécutable-local> <lot.tsv> <addon-essai.rpfmod>",
@@ -617,12 +650,13 @@ fn run(args: &[String]) -> Result<()> {
 fn main() -> std::process::ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let command = args.first().map(String::as_str);
-    let for_mapper = matches!(command, Some("export-mapper-addon" | "export-tequesta" | "install-tequesta" | "export-tequesta-addon" | "install-tequesta-addon"));
+    let for_mapper = matches!(command, Some("export-mapper-addon" | "export-stream-facades" | "export-tequesta" | "install-tequesta" | "export-tequesta-addon" | "install-tequesta-addon"));
     match run(&args) {
         Ok(()) => {
             if for_mapper {
                 let message = match command {
                     Some("export-mapper-addon") => "Paquet vérifié sur l’archive d’origine.",
+                    Some("export-stream-facades") => "Maillage et collisions de façade préparés pour le streaming.",
                     Some("install-tequesta-addon") => "Add-on Tequesta compact publié. Relance le jeu pour le charger.",
                     Some("install-tequesta") => "Archive Tequesta installée dans la copie d’essai.",
                     _ => "Archive Tequesta vérifiée et prête à installer.",
