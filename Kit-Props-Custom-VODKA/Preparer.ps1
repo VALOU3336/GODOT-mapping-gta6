@@ -13,8 +13,8 @@ param(
 
 . (Join-Path $PSScriptRoot 'Commun.ps1')
 $game = (Resolve-Path -LiteralPath $DossierJeu).Path.TrimEnd('\')
-$port = Assert-Vodka $Vodka
 $bundle = if ($PaquetMapping) { Lire-PaquetMapping $PaquetMapping }
+$port = Assert-Vodka $Vodka -ExportHistorique:(!($bundle -and $bundle.stream))
 if ($bundle -and $bundle.stream) {
     if ($Projet -or $Galerie -or $ArchivePreparee -or $PSBoundParameters.ContainsKey('Taille')) {
         throw 'Le paquet de streaming contient deja les ressources et les placements du projet.'

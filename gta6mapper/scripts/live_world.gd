@@ -85,23 +85,35 @@ func _ready() -> void:
 			saved_radius = DEFAULT_RADIUS
 		radius = clampf(saved_radius, 18.0, 100.0)
 		model_limit = int(cfg.get_value("live", "model_limit", 512))
-	if not enabled: return
+	start_provider()
+
+func start_provider() -> void:
+	if not enabled or (pid >= 0 and OS.is_process_running(pid)): return
+	pid = -1
 	var game := MapperPaths.game()
 	if game.is_empty() or not FileAccess.file_exists(game.path_join("levels.rpf")):
-		enabled = false
 		message = "Configure le dossier du jeu dans Outils → Paramètres"
 		return
-	native_import_limit = clampi(OS.get_processor_count(), 6, 16)
-	var exe = MapperPaths.root() + "/tools/mapper-stream-6.exe"
-	if FileAccess.file_exists(exe):
-		MapperDocument.write_atomic(control_dir + "/alive", "active")
-		pid = OS.create_process(exe, [game, control_dir, str(OS.get_process_id())], false)
-		var engine = MapperPaths.root() + "/tools/godot/Godot_v4.3-stable_win64.exe"
-		baker_pid = OS.create_process(engine, ["--path", MapperPaths.root() + "/gta6mapper", "--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3", "--resolution", "32x32", "--position", "-32000,-32000", "--log-file", control_dir + "/compiler.log", "--script", "res://scripts/bake_live_models.gd", "--", MapperPaths.cache() + "/live/models-v3", control_dir], false)
-		compiler_ok = baker_pid >= 0
-	else:
-		enabled = false
+	var exe := MapperPaths.root() + "/tools/mapper-stream-6.exe"
+	if not FileAccess.file_exists(exe):
 		message = "Fournisseur de détail absent"
+		return
+	for file in ["request.json", "selection.json", "snapshot.json", "provider.json", "error.txt"]:
+		if FileAccess.file_exists(control_dir + "/" + file): DirAccess.remove_absolute(control_dir + "/" + file)
+	last_request = Vector3.INF
+	last_snapshot = ""
+	selection_packet.clear()
+	MapperDocument.write_atomic(control_dir + "/alive", "active")
+	native_import_limit = clampi(OS.get_processor_count(), 6, 16)
+	pid = OS.create_process(exe, [game, control_dir, str(OS.get_process_id())], false)
+	if pid < 0:
+		message = "Impossible de lancer le fournisseur de détail"
+		return
+	if baker_pid < 0 or not OS.is_process_running(baker_pid):
+		baker_pid = MapperPaths.start_render_worker("bake_live_models.gd", control_dir + "/compiler.log",
+			[MapperPaths.cache() + "/live/models-v3", control_dir])
+	compiler_ok = baker_pid >= 0
+	message = "Démarrage du détail autour de la caméra"
 
 func focal_point() -> Vector3:
 	var position := camera.global_position
@@ -180,9 +192,11 @@ func _process(dt: float) -> void:
 	if request_clock > 0.45:
 		request_clock = 0
 		if pid >= 0 and not OS.is_process_running(pid):
-			message = "Fournisseur arrêté · voir diagnostics"
-			if FileAccess.file_exists(control_dir + "/error.txt"): message = FileAccess.get_file_as_string(control_dir + "/error.txt").left(180)
-			enabled = false
+			var error_file := control_dir + "/error.txt"
+			message = FileAccess.get_file_as_string(error_file).left(180) if FileAccess.file_exists(error_file) else "Fournisseur de détail arrêté"
+			if "search index" in message:
+				message = "Détail en attente de l’index du jeu · Outils → Préparer la carte"
+			pid = -1
 			changed.emit()
 			return
 		compiler_ok = baker_pid >= 0 and OS.is_process_running(baker_pid)
@@ -590,7 +604,8 @@ func update_footprints() -> void:
 	trim()
 
 func status() -> String:
-	if not enabled: return message if not message.is_empty() else "Détail automatique désactivé"
+	if not enabled: return "Détail automatique désactivé"
+	if pid < 0: return message
 	var shown = 0
 	for model in wanted:
 		if groups.has(model): shown += 1

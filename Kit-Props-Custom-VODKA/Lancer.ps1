@@ -15,9 +15,9 @@ param(
 $trial = (Resolve-Path -LiteralPath $DossierEssai).Path
 $config = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $trial 'essai.json') | ConvertFrom-Json
 if ($config.schema -notin @(1, 2, 3, 4)) { throw 'Bac incomplet ou incompatible. Relance Preparer.ps1 dans un nouveau dossier.' }
-$port = Assert-Vodka $config.vodka
-if ($config.schema -ge 2 -and (Get-FileHash -LiteralPath $port).Hash -ne $config.vodkaSha256) { throw 'Le port de ce bac a change.' }
 $withStreaming = $config.schema -eq 4
+$port = Assert-Vodka $config.vodka -ExportHistorique:(!$withStreaming)
+if ($config.schema -ge 2 -and (Get-FileHash -LiteralPath $port).Hash -ne $config.vodkaSha256) { throw 'Le port de ce bac a change.' }
 if ($withStreaming -and ($ChargeurDuKit -or $PlacementsEnDirect -or $EmpreinteRevisionPlacements)) {
     throw 'Le paquet de streaming utilise son chargeur et ses placements verifies.'
 }

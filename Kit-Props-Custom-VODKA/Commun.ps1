@@ -2,17 +2,25 @@
 if (!(Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
     Import-Module (Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Utility/Microsoft.PowerShell.Utility.psd1')
 }
-$VodkaSHA256 = @(
+$VodkaHistoriqueSHA256 = @(
     '19043E468089703B21F64EFF8963138685CE194F60EF6ED1F82B6B791FE1E037'
     'F2B06D8BCC588EC130666E1B19244B726EBD2D172A4820AAA7F4288450E1C41D'
 )
 
-function Assert-Vodka([string] $File) {
+function Assert-Vodka([string] $File, [switch] $ExportHistorique) {
     $item = Get-Item -LiteralPath $File
-    if ($item.PSIsContainer -or $item.Name -ne 'vodka.exe' -or (Get-FileHash -LiteralPath $item.FullName).Hash -notin $VodkaSHA256) {
-        throw 'Ce vodka.exe ne correspond a aucune version qualifiee du port original.'
+    if ($item.PSIsContainer -or $item.Name -ne 'vodka.exe') {
+        throw 'Sélectionne le fichier vodka.exe de ton installation originale.'
     }
-    return $item.FullName
+    $empreinte = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+    if ($empreinte -in $VodkaHistoriqueSHA256) { return $item.FullName }
+    if ($VersionsPortStreaming.Contains($empreinte)) {
+        if ($ExportHistorique) {
+            throw ('VODKA {0} est qualifié pour les exports avec un dossier stream/. Réexporte le mapping avec le profil de streaming.' -f $VersionsPortStreaming[$empreinte].version)
+        }
+        return $item.FullName
+    }
+    throw "Empreinte de VODKA inconnue pour ce kit ($empreinte). Les ports sont qualifiés par version."
 }
 
 function Assert-Titre([string] $File) {

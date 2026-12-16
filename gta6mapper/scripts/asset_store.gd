@@ -97,8 +97,7 @@ func launch_catalogue_worker(job: String, inputs: Dictionary, thumbnails_only: b
 	}
 	if MapperDocument.write_atomic(job + "/job.json", JSON.stringify(spec, "", false)) != OK:
 		return -1
-	var engine := root + "/tools/godot/Godot_v4.3-stable_win64.exe"
-	return OS.create_process(engine, ["--path", root + "/gta6mapper", "--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3", "--max-fps", "60", "--resolution", "32x32", "--position", "-32000,-32000", "--log-file", job + "/engine.log", "--script", "res://scripts/bake_catalogue.gd", "--", job], false)
+	return MapperPaths.start_render_worker("bake_catalogue.gd", job + "/engine.log", [job])
 
 func thumbnail_path(model: String) -> String:
 	return thumbnails_directory + "/" + model + ".png"

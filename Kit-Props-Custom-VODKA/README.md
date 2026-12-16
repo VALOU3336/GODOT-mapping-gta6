@@ -7,7 +7,7 @@ Ce kit prépare la **caisse Kenney** seule ou avec le **seau** et le **panneau d
 ## Prérequis
 
 - Windows x64 et Node.js accessible avec `node --version`. [Télécharger Node.js](https://nodejs.org/download/).
-- Un VODKA d’origine qui a déjà lancé le jeu sur ce PC. Garde son installation complète. Le kit vérifie le SHA-256 de son exécutable. [Version officielle 0.7.0](https://github.com/skuza-oss/vodka/releases/tag/v0.7.0).
+- Un VODKA d’origine qui a déjà lancé le mode Histoire sur ce PC. Le kit vérifie l’empreinte de l’exécutable et le profil de ressources exporté. Les props en streaming sont qualifiés avec [VODKA 0.5.5](https://github.com/skuza-oss/vodka/releases/tag/v0.5.5) et [VODKA 0.7.6](https://github.com/skuza-oss/vodka/releases/tag/v0.7.6). Les façades en streaming utilisent la 0.5.5. Les anciens exports RPF utilisent la 0.5.5 ou la [0.7.0](https://github.com/skuza-oss/vodka/releases/tag/v0.7.0).
 - Environ **75 Gio libres** dans un dossier de préparation séparé du jeu et de VODKA. Windows doit autoriser la création de liens symboliques. En cas de refus, utilise le mode développeur de Windows ou un terminal autorisé, puis relance avec un nouveau dossier de sortie. [Liens symboliques sous Windows](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createsymboliclinkw).
 - L’archive à transmettre inclut les outils dans `bin/`. Pour la version source de GitHub, récupère ce dossier depuis le kit partagé par le mainteneur. Il doit contenir `facade-native.exe`, `openrage-cli-facade.exe`, `MapLoader.asi` et `ViceHook.dll`. [ViceHook 0.6.0](https://github.com/0x000NULL/vicehook/releases/tag/v0.6.0).
 

@@ -1,5 +1,8 @@
 ﻿$ProfilStreaming = 'vodka-vise-xbox-1.0.2.1'
-$EmpreintePortStreaming = '19043E468089703B21F64EFF8963138685CE194F60EF6ED1F82B6B791FE1E037'
+$VersionsPortStreaming = [ordered]@{
+    '19043E468089703B21F64EFF8963138685CE194F60EF6ED1F82B6B791FE1E037' = @{ version = '0.5.5'; facades = $true }
+    'A9E9DE63B5BA54604B1FAD86ADB5F776DAC4CED64834AC7D458F73F0EDE126BE' = @{ version = '0.7.6'; facades = $false }
+}
 $EmpreinteChargeurStreamingPrecedent = '19F32EDBC9585AB4CC2470D26D07994DF205FCE3620DF3CE0818FFF18B261447'
 
 $ModulesStreaming = [ordered]@{
@@ -170,9 +173,22 @@ function Copier-SauvegardesStreaming([string] $Source, [string] $ProfilPrive, [s
     Write-Output "Progression initiale copiee dans le profil prive ($($files.Count) fichiers)."
 }
 
+function Obtenir-EmpreintePortStreaming([string] $Port, $Fichiers) {
+    $empreinte = (Get-FileHash -LiteralPath $Port -Algorithm SHA256).Hash
+    $profil = $VersionsPortStreaming[$empreinte]
+    if (!$profil) {
+        $versions = @($VersionsPortStreaming.Values | ForEach-Object { $_.version }) -join ', '
+        throw "Ce port n’est pas qualifié pour le streaming. Versions prises en charge : $versions."
+    }
+    if (!$profil.facades -and 'stream/stock/facades.txt' -cin @($Fichiers.name)) {
+        throw ('Les façades en streaming exigent un profil qualifié pour ce type. VODKA {0} a été vérifié avec des props personnalisés.' -f $profil.version)
+    }
+    return $empreinte
+}
+
 function Nouveau-BacStreaming($Bundle, [string] $Jeu, [string] $Port, [string] $Dossier) {
     $original = Assert-Vodka $Port
-    Assert-ComposantStreaming $original $EmpreintePortStreaming
+    $empreintePort = Obtenir-EmpreintePortStreaming $original $Bundle.entries.Values
     $portFolder = Split-Path -Parent $original
     $game = (Resolve-Path -LiteralPath $Jeu).Path.TrimEnd('\')
     Assert-Titre (Join-Path $game 'game_scarlett_master.exe')
@@ -234,7 +250,7 @@ function Nouveau-BacStreaming($Bundle, [string] $Jeu, [string] $Port, [string] $
 
     $receipt = @{
         schema = 4; release = $Bundle.manifest.release; streamProfile = $ProfilStreaming; streamFiles = @($Bundle.entries.Values)
-        jeu = $game; vodka = (Join-Path $final 'vodka.exe'); portOriginal = $original; vodkaSha256 = $EmpreintePortStreaming
+        jeu = $game; vodka = (Join-Path $final 'vodka.exe'); portOriginal = $original; vodkaSha256 = $empreintePort
         archive = $false; albedo = $false; hashes = @{
             hook = $ModulesStreaming['modules/ViceHook.dll'][1]
             loader = $ModulesStreaming['modules/MapLoader.asi'][1]
@@ -257,8 +273,11 @@ function Verifier-RuntimeStreaming($Config, [string] $Trial) {
     $exe = Join-Path $Trial 'vodka.exe'
     if ($Config.vodka -ine $exe) { throw 'Le dossier du port de test ne correspond pas a son recu.' }
     $original = Assert-Vodka $Config.portOriginal
-    Assert-ComposantStreaming $original $EmpreintePortStreaming
-    Assert-ComposantStreaming $exe $EmpreintePortStreaming
+    $empreintePort = Obtenir-EmpreintePortStreaming $original $Config.streamFiles
+    if ($Config.vodkaSha256 -cne $empreintePort) {
+        throw 'Le profil VODKA du bac ne correspond plus au port original.'
+    }
+    Assert-ComposantStreaming $exe $empreintePort
     foreach ($folder in @('D3D12', 'profiles', 'modules', 'plugins', 'mods', 'mods/stream', 'mods/stream/addon')) {
         Assert-DossierStreaming (Join-Path $Trial $folder)
     }

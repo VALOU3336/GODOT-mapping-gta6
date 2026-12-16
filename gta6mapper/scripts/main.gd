@@ -1289,6 +1289,7 @@ func _process(dt: float) -> void:
 			if result is Dictionary and not result.get("ok", false):
 				status(str(result.get("error", "La préparation de la carte a échoué.")))
 			elif result is Dictionary and world.ready_manifest:
+				if live_world != null: live_world.start_provider()
 				status("Préparation de la carte terminée")
 			else:
 				status("La préparation a échoué. Vérifie le chemin de Python 3 dans Outils → Paramètres.")
@@ -1945,7 +1946,7 @@ func settings_dialog() -> void:
 			live_world.radius = detail_radius.value
 			live_world.model_limit = int(model_limit.value)
 			live_world.enabled = auto_detail.button_pressed
-			if live_world.enabled and (live_world.pid < 0 or not OS.is_process_running(live_world.pid)): live_world._ready()
+			if live_world.enabled: live_world.start_provider()
 			if live_world.enabled: live_world.request_at(live_world.focal_point(), true)
 			else:
 				world.live_radius = 0
@@ -2025,9 +2026,11 @@ var region_job := ""
 
 func prepare_region() -> void:
 	if region_process >= 0: status("Une zone détaillée est déjà en préparation"); return
-	var gp = v2g(cam.position)
+	if map_process >= 0: status("Attends la fin de la préparation de la carte"); return
+	var focus := live_world.focal_point() if live_world != null else cam.position
+	var gp = v2g(focus)
 	DirAccess.make_dir_recursive_absolute(MapperPaths.cache() + "/jobs")
-	region_job = MapperPaths.cache() + "/jobs/region_" + str(Time.get_ticks_msec()) + ".json"
+	region_job = MapperPaths.cache() + "/jobs/region_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_msec()]
 	region_process = OS.create_process(MapperPaths.python(), [MapperPaths.root() + "/tools/mapper_assets.py", "region", MapperPaths.game(), str(gp[0]), str(gp[1]), region_job], false)
 	status("Préparation du quartier en arrière-plan · vous pouvez continuer à mapper" if region_process >= 0 else "Python introuvable : vérifiez Paramètres")
 

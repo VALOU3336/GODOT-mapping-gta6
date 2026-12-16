@@ -56,7 +56,7 @@ Ajoute `-DemarrageAutomatique` à l’appel de `scripts/launch-prop-mapping.ps1`
 
 ### 1. Prépare les trois dossiers
 
-- **VODKA** · Garde ton installation d’origine à son emplacement habituel. Utilise une version acceptée par le kit, par exemple la version officielle **0.7.0**. Teste le mode Histoire une fois, puis ferme le jeu. Repère le fichier `vodka.exe`.
+- **VODKA** · Repère le fichier `vodka.exe` de ton installation. Le kit accepte les versions officielles **0.5.5** et **0.7.6** pour les props en streaming. Les façades en streaming utilisent la **0.5.5**. Les anciens exports RPF utilisent la **0.5.5** ou la **0.7.0**. Teste le mode Histoire une fois, puis ferme le jeu.
 - **Jeu** · Repère le dossier de ton jeu **Xbox Series 1.0.2.1** qui contient `game_scarlett_master.exe` et `levels.rpf`.
 - **Kit** · Place le dossier `Kit-Props-Custom-VODKA` complet où tu veux, par exemple dans `D:\GTA6Mapper`. Le kit suffit pour jouer à un mapping déjà exporté. Pour un export avec `stream/`, utilise la version du kit qui contient `bin/stream/`. Décompresse le ZIP du kit en entier pour conserver son dossier exemple et tous les outils. [Télécharger le ZIP du kit 3.3.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.0/Kit-Props-Custom-VODKA-3.3.0.zip)
 
