@@ -92,11 +92,11 @@ func start_provider() -> void:
 	pid = -1
 	var game := MapperPaths.game()
 	if game.is_empty() or not FileAccess.file_exists(game.path_join("levels.rpf")):
-		message = "Configure le dossier du jeu dans Outils → Paramètres"
+		message = MapperI18n.text("Configure le dossier du jeu dans Outils → Paramètres")
 		return
 	var exe := MapperPaths.root() + "/tools/mapper-stream-6.exe"
 	if not FileAccess.file_exists(exe):
-		message = "Fournisseur de détail absent"
+		message = MapperI18n.text("Fournisseur de détail absent")
 		return
 	for file in ["request.json", "selection.json", "snapshot.json", "provider.json", "error.txt"]:
 		if FileAccess.file_exists(control_dir + "/" + file): DirAccess.remove_absolute(control_dir + "/" + file)
@@ -107,13 +107,13 @@ func start_provider() -> void:
 	native_import_limit = clampi(OS.get_processor_count(), 6, 16)
 	pid = OS.create_process(exe, [game, control_dir, str(OS.get_process_id())], false)
 	if pid < 0:
-		message = "Impossible de lancer le fournisseur de détail"
+		message = MapperI18n.text("Impossible de lancer le fournisseur de détail")
 		return
 	if baker_pid < 0 or not OS.is_process_running(baker_pid):
 		baker_pid = MapperPaths.start_render_worker("bake_live_models.gd", control_dir + "/compiler.log",
 			[MapperPaths.cache() + "/live/models-v3", control_dir])
 	compiler_ok = baker_pid >= 0
-	message = "Démarrage du détail autour de la caméra"
+	message = MapperI18n.text("Démarrage du détail autour de la caméra")
 
 func focal_point() -> Vector3:
 	var position := camera.global_position
@@ -153,7 +153,7 @@ func request_at(point: Vector3, force := false) -> void:
 			lod_dirty = true
 	request_started = Time.get_ticks_msec()
 	first_visible_ms = -1
-	message = "Lecture du détail autour de la caméra"
+	message = MapperI18n.text("Lecture du détail autour de la caméra")
 	native_ready = false
 	geometry_ready = false
 
@@ -193,9 +193,9 @@ func _process(dt: float) -> void:
 		request_clock = 0
 		if pid >= 0 and not OS.is_process_running(pid):
 			var error_file := control_dir + "/error.txt"
-			message = FileAccess.get_file_as_string(error_file).left(180) if FileAccess.file_exists(error_file) else "Fournisseur de détail arrêté"
+			message = FileAccess.get_file_as_string(error_file).left(180) if FileAccess.file_exists(error_file) else MapperI18n.text("Fournisseur de détail arrêté")
 			if "search index" in message:
-				message = "Détail en attente de l’index du jeu · Outils → Préparer la carte"
+				message = MapperI18n.text("Détail en attente de l’index du jeu · Outils → Préparer la carte")
 			pid = -1
 			changed.emit()
 			return
@@ -287,7 +287,7 @@ func read_snapshot() -> void:
 	native_ready = data.state == "ready" and int(data.seq) == seq
 	geometry_ready = native_ready or available.size() >= total
 	trim()
-	message = "Détail automatique : %d / %d modèles prêts" % [groups.size(), total]
+	message = MapperI18n.text("Détail automatique : %d / %d modèles prêts") % [groups.size(), total]
 	lod_dirty = true
 	changed.emit()
 
@@ -487,7 +487,7 @@ func mount_model(model: String) -> void:
 	lru.erase(model)
 	lru.append(model)
 	if first_visible_ms < 0: first_visible_ms = Time.get_ticks_msec() - request_started
-	message = "Détail automatique : %d / %d modèles prêts" % [groups.size(), total]
+	message = MapperI18n.text("Détail automatique : %d / %d modèles prêts") % [groups.size(), total]
 	lod_dirty = true
 	changed.emit()
 
@@ -604,13 +604,13 @@ func update_footprints() -> void:
 	trim()
 
 func status() -> String:
-	if not enabled: return "Détail automatique désactivé"
+	if not enabled: return MapperI18n.text("Détail automatique désactivé")
 	if pid < 0: return message
 	var shown = 0
 	for model in wanted:
 		if groups.has(model): shown += 1
-	var mode := " · aperçu en déplacement" if requested_fast_travel else (" · limite %d" % model_limit if available_models > total else "")
-	return "HD auto %d/%d · à préparer %d" % [shown, total, remaining + compilation_wait.size()] + mode
+	var mode := MapperI18n.text(" · aperçu en déplacement") if requested_fast_travel else (MapperI18n.text(" · limite %d") % model_limit if available_models > total else "")
+	return MapperI18n.text("HD auto %d/%d · à préparer %d") % [shown, total, remaining + compilation_wait.size()] + mode
 
 func begin_shutdown() -> void:
 	stopping = true

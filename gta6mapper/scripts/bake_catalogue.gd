@@ -25,13 +25,13 @@ func run() -> void:
 	directory = args[0]
 	var input = load_json("job.json")
 	if not input is Dictionary:
-		report("error", "Liste de modèles illisible")
+		report("error", MapperI18n.text("Liste de modèles illisible"))
 		quit(2)
 		return
 	spec = input
 	if not spec.has("thumbnails"): spec["thumbnails"] = MapperPaths.cache() + "/thumbnails"
 	if DirAccess.make_dir_recursive_absolute(str(spec.thumbnails)) != OK:
-		report("error", "Dossier des miniatures inaccessible")
+		report("error", MapperI18n.text("Dossier des miniatures inaccessible"))
 		quit(1)
 		return
 	if spec.get("thumbnails_only", false):
@@ -39,7 +39,7 @@ func run() -> void:
 		return
 	output_dir = DirAccess.open(str(spec.output))
 	if output_dir == null:
-		report("error", "Dossier des scènes inaccessible")
+		report("error", MapperI18n.text("Dossier des scènes inaccessible"))
 		quit(1)
 		return
 	var models: Dictionary = spec.models
@@ -49,7 +49,7 @@ func run() -> void:
 	var cached: Array[String] = []
 	for model in models:
 		if not model.is_valid_filename() or model in [".", ".."]:
-			record(model, "Nom de modèle invalide")
+			record(model, MapperI18n.text("Nom de modèle invalide"))
 		elif FileAccess.file_exists(scene_path(model)):
 			if FileAccess.file_exists(thumbnail_path(model)): record(model)
 			else: cached.append(model)
@@ -71,7 +71,7 @@ func run() -> void:
 		if not has_space(): return
 		var batch := missing.slice(offset, offset + BATCH_SIZE)
 		if MapperDocument.write_atomic(directory + "/batch.json", JSON.stringify(batch)) != OK:
-			report("error", "Écriture du lot impossible")
+			report("error", MapperI18n.text("Écriture du lot impossible"))
 			quit(1)
 			return
 		var result_file := directory + "/batch-result.json"
@@ -81,7 +81,7 @@ func run() -> void:
 		var results = load_json("batch-result.json")
 		if code != 0 or not results is Dictionary:
 			MapperDocument.write_atomic(directory + "/conversion.log", "\n".join(PackedStringArray(logs)))
-			report("error", "Échec de l’indexation ou du convertisseur. Voir conversion.log.")
+			report("error", MapperI18n.text("Échec de l’indexation ou du convertisseur. Voir conversion.log."))
 			quit(1)
 			return
 		for model in results:
@@ -116,7 +116,7 @@ func record(model: String, error := "") -> void:
 
 func bake(model: String, source: String) -> String:
 	var node := read_geometry(source)
-	if node == null: return "Lecture GLB impossible"
+	if node == null: return MapperI18n.text("Lecture GLB impossible")
 	var bounds := MapperAssetStore.measure(node)
 	var saved := save_scene(model, node, bounds)
 	if saved.is_empty():
@@ -127,16 +127,16 @@ func bake(model: String, source: String) -> String:
 func save_scene(model: String, node: Node3D, bounds: AABB) -> String:
 	var scene := PackedScene.new()
 	if bounds.size.length_squared() <= 0.00000001 or scene.pack(node) != OK:
-		return "Géométrie vide ou scène non enregistrable"
+		return MapperI18n.text("Géométrie vide ou scène non enregistrable")
 	var path := scene_path(model)
 	var temp := str(spec.output) + "/." + model + "." + str(OS.get_process_id()) + ".scn"
 	if ResourceSaver.save(scene, temp, ResourceSaver.FLAG_COMPRESS) != OK:
 		if FileAccess.file_exists(temp): DirAccess.remove_absolute(temp)
-		return "Écriture de la scène impossible"
+		return MapperI18n.text("Écriture de la scène impossible")
 	if DirAccess.rename_absolute(temp, path) != OK:
 		DirAccess.remove_absolute(temp)
 		if FileAccess.file_exists(path): return ""
-		return "Publication de la scène impossible"
+		return MapperI18n.text("Publication de la scène impossible")
 	return ""
 
 func read_geometry(source: String) -> Node3D:
@@ -151,7 +151,7 @@ func read_geometry(source: String) -> Node3D:
 func render_existing(model: String, source: String) -> String:
 	if FileAccess.file_exists(thumbnail_path(model)): return ""
 	var node := read_geometry(source)
-	if node == null: return "Aperçu illisible"
+	if node == null: return MapperI18n.text("Aperçu illisible")
 	var error := await render_thumbnail(model, node, MapperAssetStore.measure(node))
 	node.free()
 	return error
@@ -173,7 +173,7 @@ func render_thumbnail(model: String, node: Node3D, bounds: AABB) -> String:
 	var error := Studio.save_thumbnail(thumbnail_view.get_texture().get_image(), file)
 	thumbnail_view.remove_child(node)
 	await process_frame
-	return "" if error == OK else "Écriture de la miniature impossible"
+	return "" if error == OK else MapperI18n.text("Écriture de la miniature impossible")
 
 func scene_path(model: String) -> String:
 	return str(spec.output) + "/" + model + ".scn"
@@ -186,7 +186,7 @@ func cancelled() -> bool:
 
 func has_space() -> bool:
 	if output_dir.get_space_left() >= SPACE_RESERVE: return true
-	report("error", "Espace disque insuffisant. Les aperçus déjà préparés restent disponibles.")
+	report("error", MapperI18n.text("Espace disque insuffisant. Les aperçus déjà préparés restent disponibles."))
 	quit(1)
 	return false
 

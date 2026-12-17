@@ -67,32 +67,32 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 	var swaps := 0
 	for o in doc.objects:
 		if o.has("block_size"):
-			skipped.append("%s · bloc intérieur" % o.model)
+			skipped.append(MapperI18n.text("%s · bloc intérieur") % o.model)
 			continue
 		if not o.get("enabled", true): continue
 		var model := str(o.model)
 		var meta: Dictionary = catalogue.get(model, {})
 		if include_props and meta.get("custom", false):
 			if o.has("visual_basis") or not EDIT.numbers(o.pos, 3, 20000.0) or not EDIT.numeric(o.rot) or not MapperDocument.valid_size_factor(MapperDocument.size_factor(o)):
-				prop_errors.append("%s · position, inclinaison ou taille non exportable" % meta.label)
+				prop_errors.append(MapperI18n.text("%s · position, inclinaison ou taille non exportable") % meta.label)
 			else:
 				props.append({"id": o.id, "model": model, "label": meta.label, "position": o.pos,
 					"heading": fposmod(float(o.rot), 360.0), "scale": MapperDocument.size_factor(o),
 					"collision": o.get("prop_collision", true), "damageable": o.get("prop_damageable", false)})
 			continue
 		if o.has("visual_basis"):
-			skipped.append("%s · échelle ou inclinaison conservée dans le projet" % o.model)
+			skipped.append(MapperI18n.text("%s · échelle ou inclinaison conservée dans le projet") % o.model)
 			continue
 		if meta.get("custom", false):
-			var reason := "utilise Tester en jeu dans l’inspecteur" if model == MapperCustomProps.SAMPLE else "ressource de jeu à préparer"
+			var reason := MapperI18n.text("utilise Tester en jeu dans l’inspecteur") if model == MapperCustomProps.SAMPLE else MapperI18n.text("ressource de jeu à préparer")
 			skipped.append("%s · %s" % [meta.label, reason])
 			continue
 		var key := str(o.dec)
 		if o.type not in ["object", "vehicle"] or not key_valid(key) or not safe_token(model):
-			skipped.append("%s · modèle ou type incompatible" % model)
+			skipped.append(MapperI18n.text("%s · modèle ou type incompatible") % model)
 			continue
 		if not EDIT.numbers(o.pos, 3, 20000.0) or not EDIT.numeric(o.rot):
-			skipped.append("%s · position ou cap hors limites" % model)
+			skipped.append(MapperI18n.text("%s · position ou cap hors limites") % model)
 			continue
 		var heading := fposmod(float(o.rot), 360.0)
 		var row := spawn_text(key, o.pos, heading, 1 if o.type == "vehicle" else 0, model)
@@ -127,11 +127,11 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 		var model := stock_name(str(edit.label))
 		var original := point_to_game(base.origin)
 		if model == "" or not EDIT.numbers(original, 3, 20000.0):
-			skipped.append("%s · modèle d’origine non identifiable" % edit.label)
+			skipped.append(MapperI18n.text("%s · modèle d’origine non identifiable") % edit.label)
 			continue
 		var radius := nearby_mask_radius(str(id), edit, nearby, active_masks)
 		if radius < MIN_RADIUS:
-			skipped.append("%s · deux instances trop proches pour être distinguées" % edit.label)
+			skipped.append(MapperI18n.text("%s · deux instances trop proches pour être distinguées") % edit.label)
 			continue
 		var runtime_id := "w" + str(id).sha256_text().left(24)
 		var origin_text := "%s %.6f %.6f %.6f %.6f" % [model, original[0], original[1], original[2], radius]
@@ -143,14 +143,14 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 			masks += 1
 			continue
 		if edited_geometry:
-			if not native_edits.has(id): skipped.append("%s · découpe ou changement de dimensions" % edit.label)
+			if not native_edits.has(id): skipped.append(MapperI18n.text("%s · découpe ou changement de dimensions") % edit.label)
 			continue
 		var destination := point_to_game(pose.origin)
 		if not EDIT.numbers(destination, 3, 20000.0) or not upright(pose.basis):
-			skipped.append("%s · seuls la position et le cap horizontal sont exportables" % edit.label)
+			skipped.append(MapperI18n.text("%s · seuls la position et le cap horizontal sont exportables") % edit.label)
 			continue
 		if edit.replacement == "" and not (model.begins_with("prop_") or model.begins_with("veg_") or model.begins_with("prefab_")):
-			skipped.append("%s · le modèle statique ne peut pas être recréé comme prop" % edit.label)
+			skipped.append(MapperI18n.text("%s · le modèle statique ne peut pas être recréé comme prop") % edit.label)
 			continue
 		var replacement := str(edit.replacement)
 		var new_model: Dictionary = catalogue.get(replacement, {})
@@ -158,7 +158,7 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 		if replacement != "":
 			key = str(new_model.get("dec", ""))
 			if new_model.get("type") != "object" or not safe_token(replacement) or not key_valid(key):
-				skipped.append("%s · remplacement incompatible" % edit.label)
+				skipped.append(MapperI18n.text("%s · remplacement incompatible") % edit.label)
 				continue
 		var new_name := model if replacement == "" else replacement
 		var cap := rad_to_deg(pose.basis.get_euler().y)
@@ -167,7 +167,7 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 		stock_dependencies[new_name.to_lower()] = true
 		if key != "0": stock_dependencies[key] = true
 		swaps += 1
-	var error := "" if lines.size() + int(not props.is_empty()) <= MAX_ENTRIES + 1 else "Le chargeur accepte 8 192 opérations par export."
+	var error := "" if lines.size() + int(not props.is_empty()) <= MAX_ENTRIES + 1 else MapperI18n.text("Le chargeur accepte 8 192 opérations par export.")
 	if not prop_errors.is_empty(): error = "\n".join(prop_errors)
 	return {"package": "\n".join(lines) + "\n", "placements": placements, "legacy": "\n".join(legacy) + ("\n" if not legacy.is_empty() else ""),
 		"masks": masks, "swaps": swaps, "skipped": skipped, "props": props, "stock_dependencies": stock_dependencies,

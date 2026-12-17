@@ -50,7 +50,7 @@ func read_folder(folder: String, area: Rect2, model_names := PackedStringArray()
 			else:
 				read_lines(path, read_record.bind(kind, path.get_base_dir()))
 		if truncated.has(kind):
-			notices.append("Limite d’affichage atteinte · " + LABELS[kind])
+			notices.append(MapperI18n.text("Limite d’affichage atteinte · ") + LABELS[kind])
 	return {"records": records, "sources": sources, "roads": roads, "notices": notices, "area": region}
 
 static func find_sources(folder: String, name: String, depth: int) -> Array[String]:
@@ -72,7 +72,7 @@ static func find_sources(folder: String, name: String, depth: int) -> Array[Stri
 func read_lines(path: String, receive: Callable) -> void:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null:
-		notices.append("Fichier illisible · " + path.get_file())
+		notices.append(MapperI18n.text("Fichier illisible · ") + path.get_file())
 		return
 	var bad := 0
 	var parser := JSON.new()
@@ -86,7 +86,7 @@ func read_lines(path: String, receive: Callable) -> void:
 		if not receive.call(parser.data):
 			break
 	if bad:
-		notices.append("%d lignes illisibles · %s" % [bad, path.get_file()])
+		notices.append(MapperI18n.text("%d lignes illisibles · %s") % [bad, path.get_file()])
 
 func read_record(row: Dictionary, kind: String, dir: String) -> bool:
 	match kind:
@@ -115,7 +115,7 @@ func read_placements(index: Dictionary, dir: String) -> void:
 	var file := indexed_file(dir, index.get("file"), "json")
 	var doc = read_json(file, 32 * 1024 * 1024)
 	if not doc is Dictionary or not doc.get("entities") is Array:
-		notices.append("Placements illisibles · " + text(index.get("id")))
+		notices.append(MapperI18n.text("Placements illisibles · ") + text(index.get("id")))
 		return
 	if doc.get("space", "world") not in ["world", "world+interior", ""]:
 		return
@@ -143,7 +143,7 @@ func read_placements(index: Dictionary, dir: String) -> void:
 func read_roads(path: String) -> void:
 	var graph = read_json(path)
 	if not graph is Dictionary or not graph.get("nodes") is Array or not graph.get("links") is Array:
-		notices.append("Graphe routier illisible · " + path.get_base_dir().get_file())
+		notices.append(MapperI18n.text("Graphe routier illisible · ") + path.get_base_dir().get_file())
 		return
 	var points := PackedVector3Array()
 	points.resize(graph.nodes.size())

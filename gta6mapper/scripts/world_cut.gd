@@ -22,22 +22,22 @@ static func build(parts: Array, cuts: Array) -> Dictionary:
 			result.append(part)
 			continue
 		if not mesh is ArrayMesh:
-			return {"error": "La découpe exige un maillage statique triangulé."}
+			return {"error": MapperI18n.text("La découpe exige un maillage statique triangulé.")}
 		var surfaces := []
 		var part_changed := false
 		for surface in mesh.get_surface_count():
 			if mesh.surface_get_primitive_type(surface) != Mesh.PRIMITIVE_TRIANGLES:
-				return {"error": "La découpe exige un maillage statique triangulé."}
+				return {"error": MapperI18n.text("La découpe exige un maillage statique triangulé.")}
 			var arrays := mesh.surface_get_arrays(surface)
 			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
 			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
 			var count := indices.size() if not indices.is_empty() else vertices.size()
 			triangles += count / 3
 			if triangles > TRIANGLE_LIMIT:
-				return {"error": "Maillage trop complexe pour cette découpe (180 000 triangles)."}
+				return {"error": MapperI18n.text("Maillage trop complexe pour cette découpe (180 000 triangles).")}
 			for channel in range(Mesh.ARRAY_MAX):
 				if channel not in CHANNELS and channel != Mesh.ARRAY_INDEX and arrays[channel] != null and not arrays[channel].is_empty():
-					return {"error": "Ce maillage utilise des attributs de sommet incompatibles avec la découpe."}
+					return {"error": MapperI18n.text("Ce maillage utilise des attributs de sommet incompatibles avec la découpe.")}
 			var clipped := clip_surface(arrays, boxes, count)
 			part_changed = part_changed or clipped.changed
 			surfaces.append(clipped.arrays)

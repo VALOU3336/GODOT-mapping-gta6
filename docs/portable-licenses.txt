@@ -1,0 +1,32 @@
+GTA6 Mapper — third-party notices / mentions de tiers
+
+Godot 4.3: MIT. See licences/Godot-LICENSE.txt and licences/Godot-COPYRIGHT.txt.
+Exact engine source: https://github.com/godotengine/godot/tree/4.3-stable
+
+Kenney Survival Kit (sample crate and texture): CC0.
+https://kenney.nl/assets/survival-kit
+
+The catalogue is model names, group names and identifiers, not models or textures.
+The catalogue was compiled from ViceMenu in 0x000NULL/vicehook. MIT copyright
+and terms: licences/ViceMenu-source-MIT.txt.
+https://github.com/0x000NULL/vicehook
+
+CPython embeddable x64 distribution: see tools/python/LICENSE.txt.
+https://www.python.org/downloads/release/python-31411/
+The Microsoft Visual C++ runtime DLLs are not redistributed with this build.
+https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
+
+OpenRAGE 0.8.0: GPL-3.0-only and AGPL-3.0-only components; see its bundled
+LICENSE, LICENSE-AGPL-3.0, NOTICE.md and THIRD_PARTY_LICENSES.md. Corresponding
+release source archive accessible after first launch: open the Mapper workspace (↗), then
+open tools/openrage/OpenRAGE-0.8.0-sources.tar.gz. Exact upstream source is
+also available from https://codeload.github.com/Two-Play/openRAGE/tar.gz/refs/tags/v0.8.0.
+https://github.com/Two-Play/openrage/releases/tag/v0.8.0
+
+ViceRPF 0.3.0: MIT; see LICENSE and THIRD_PARTY_NOTICES.md in its directory.
+https://github.com/0x000NULL/vicerpf/releases/tag/v0.3.0
+
+Grand Theft Auto and GTA are trademarks of their respective owner. This editor
+contains no game executable, game archive, VODKA distribution or prepared map.
+
+Independent community project, not affiliated with Rockstar Games or Take-Two Interactive.

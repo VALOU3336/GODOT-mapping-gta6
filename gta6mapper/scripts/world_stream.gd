@@ -188,11 +188,11 @@ func _add_colliders(node: Node, kind: String) -> void:
 		mi.add_child(body)
 
 func status() -> String:
-	if not ready_manifest: return "Carte non préparée · outils > Préparer la carte"
+	if not ready_manifest: return MapperI18n.text("Carte non préparée · outils > Préparer la carte")
 	var hd = 0
 	for id in loaded:
 		if ":" in str(id): hd += 1
-	return "%d / %d secteurs · %d détaillés · %d erreur(s)" % [loaded.size(), desired.size(), hd, errors.size()]
+	return MapperI18n.text("%d / %d secteurs · %d détaillés · %d erreur(s)") % [loaded.size(), desired.size(), hd, errors.size()]
 
 func _exit_tree() -> void:
 	if worker != null: worker.wait_to_finish()
@@ -290,4 +290,3 @@ func in_detail(point: Vector3) -> bool:
 	for b in hd_cells:
 		if point.x >= b.x and point.z >= b.y and point.x <= b.z and point.z <= b.w: return true
 	return false
-

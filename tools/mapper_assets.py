@@ -1,6 +1,9 @@
 """Local mapper assets. No dependencies; game files are read only."""
 import json, os, struct, pathlib, sys, subprocess, re, shutil, tempfile
 from contextlib import contextmanager
+def ui(french, english):
+    return english if os.environ.get('GTA6_MAPPER_LANG') == 'en' else french
+
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 CACHE=ROOT/'cache'/'mapper'
 CACHE.mkdir(parents=True,exist_ok=True)
@@ -108,7 +111,7 @@ def drawable_names(folder, models):
 def vicerpf(names, *args):
     exe = ROOT / 'tools/vicerpf/vicerpf-v0.3.0-windows-x64/vicerpf.exe'
     if not exe.is_file():
-        raise ValueError(f'ViceRPF est absent : {exe}')
+        raise ValueError(ui(f'ViceRPF est absent : {exe}', f'ViceRPF is missing: {exe}'))
     result = subprocess.run([str(exe), '--names', str(names), *map(str, args)], capture_output=True, text=True,
                             encoding='utf-8', errors='replace', timeout=180, creationflags=0x08000000)
     if result.returncode:
@@ -122,7 +125,7 @@ def export_model(game, entry, destination, names):
         vicerpf(names, 'convert', pathlib.Path(game) / entry, '-o', folder)
         models = sorted(pathlib.Path(folder).rglob('*.glb'))
         if not models:
-            raise ValueError('La conversion n’a produit aucun GLB.')
+            raise ValueError(ui('La conversion n’a produit aucun GLB.', 'Conversion did not produce a GLB.'))
         expected = pathlib.PureWindowsPath(entry).name.lower() + '.glb'
         model = next((path for path in models if path.name.lower() == expected), models[0])
         temp = pathlib.Path(folder) / 'preview.tmp'
@@ -141,18 +144,18 @@ def find_drawables(game, pattern, names):
 
 def prepare_model(name,game):
     if not re.fullmatch(r'[A-Za-z0-9_+.-]+', name) or name in ('.', '..'):
-        raise ValueError('Nom de modèle invalide')
+        raise ValueError(ui('Nom de modèle invalide', 'Invalid model name'))
     models = index_models()
     if name in models:
         return models[name]
     if not game or not (pathlib.Path(game) / 'levels.rpf').is_file():
-        raise ValueError('Sélectionne le dossier du jeu dans Outils → Paramètres.')
+        raise ValueError(ui('Sélectionne le dossier du jeu dans Outils → Paramètres.', 'Set the game folder in Tools → Settings.'))
     with tempfile.TemporaryDirectory(prefix='model-names-', dir=CACHE) as folder:
         names = drawable_names(pathlib.Path(folder), [name])
         entry = next((entry for model, entry in find_drawables(game, f'*{name}*', names)
                       if model == name.lower()), None)
         if entry is None:
-            raise ValueError('Aucun maillage ZDR ou ZFT trouvé dans le jeu pour ce modèle.')
+            raise ValueError(ui('Aucun maillage ZDR ou ZFT trouvé dans le jeu pour ce modèle.', 'No ZDR or ZFT mesh was found in the game for this model.'))
         out = ROOT / 'mapping_app/previews/ondemand' / (name + '.glb')
         result = export_model(game, entry, out, names)
     index_models()
@@ -169,7 +172,7 @@ def catalogue_batch(job_dir):
     names = drawable_names(job_dir, needed)
     if not cache.exists():
         if needed and (not job['game'] or not (pathlib.Path(job['game']) / 'levels.rpf').is_file()):
-            raise ValueError('Sélectionne le dossier du jeu dans Outils → Paramètres.')
+            raise ValueError(ui('Sélectionne le dossier du jeu dans Outils → Paramètres.', 'Set the game folder in Tools → Settings.'))
         drawables = {}
         for pattern in ('*.zdr', '*.zft'):
             if stop.exists():
@@ -184,7 +187,7 @@ def catalogue_batch(job_dir):
         if stop.exists():
             break
         if not re.fullmatch(r'[A-Za-z0-9_+.-]+', name) or name in ('.', '..'):
-            results[name] = {'error': 'Nom de modèle invalide'}
+            results[name] = {'error': ui('Nom de modèle invalide', 'Invalid model name')}
             continue
         if name.lower() not in drawables:
             results[name] = {'error': 'Aucun maillage ZDR ou ZFT trouvé dans le jeu'}
@@ -225,14 +228,14 @@ def read_world_cache(game=None):
     if game:
         files = [openrage_cache_file(game, 'gta6-world', 'bin')]
         if not files[0].is_file():
-            raise ValueError('Prépare d’abord la carte pour construire l’index spatial de ce jeu.')
+            raise ValueError(ui('Prépare d’abord la carte pour construire l’index spatial de ce jeu.', "Prepare the map first to build this installation's spatial index."))
     else:
         cache = pathlib.Path(os.environ['LOCALAPPDATA']) / 'openrage'
         files = list(cache.glob('gta6-world-*.bin'))
         if len(files) != 1:
-            raise ValueError('Indique le dossier du jeu pour sélectionner son cache spatial OpenRAGE.')
+            raise ValueError(ui('Indique le dossier du jeu pour sélectionner son cache spatial OpenRAGE.', 'Set the game folder to select its OpenRAGE spatial cache.'))
     b=files[0].read_bytes()
-    if b[:8]!=b'ORG6MAP2':raise ValueError('Version du cache spatial inconnue')
+    if b[:8]!=b'ORG6MAP2':raise ValueError(ui('Version du cache spatial inconnue', 'Unknown spatial cache version'))
     at=16
     def u32():
         nonlocal at
@@ -264,10 +267,10 @@ def recover_origin(j,nodes):
         poses=by_hash.get(joaat(name),[])
         if len(poses)!=1:continue
         offsets.append([poses[0][i]-n['matrix'][12+i] for i in range(3)])
-    if len(offsets)<10:raise ValueError('Pas assez d’ancres pour retrouver l’origine exacte.')
+    if len(offsets)<10:raise ValueError(ui('Pas assez d’ancres pour retrouver l’origine exacte.', 'Not enough anchors to find the exact origin.'))
     origin=[statistics.median(v[k] for v in offsets) for k in range(3)]
     good=[v for v in offsets if max(abs(v[k]-origin[k]) for k in range(3))<0.02]
-    if len(good)<10:raise ValueError('Ancres d’origine incohérentes.')
+    if len(good)<10:raise ValueError(ui('Ancres d’origine incohérentes.', 'Inconsistent origin anchors.'))
     origin=[statistics.median(v[k] for v in good) for k in range(3)]
     print(f'Origin recovered from {len(good)} real placements: {origin}',flush=True)
     return origin
@@ -287,20 +290,20 @@ def recover_region_origin(j,xml,approx):
         for n in by.get(name,[]):
             off=[pos[i]-n['matrix'][12+i]for i in range(3)]
             if max(abs(off[k]-approx[k])for k in range(3))<0.7:offsets.append(off)
-    if not offsets:raise ValueError('Impossible de recaler la zone détaillée avec un placement réel.')
+    if not offsets:raise ValueError(ui('Impossible de recaler la zone détaillée avec un placement réel.', 'Could not align the detailed area with a real placement.'))
     origin=[statistics.median(v[k]for v in offsets)for k in range(3)]
-    if max(max(abs(v[k]-origin[k])for k in range(3))for v in offsets)>0.02:raise ValueError('Origines détaillées incohérentes.')
+    if max(max(abs(v[k]-origin[k])for k in range(3))for v in offsets)>0.02:raise ValueError(ui('Origines détaillées incohérentes.', 'Inconsistent detail origins.'))
     print('HD origin',origin,'anchors',len(offsets),flush=True)
     return origin
 
 def prepare_region(game,x,y,job=None,existing=None):
     import hashlib
     if not game or not (pathlib.Path(game) / 'levels.rpf').is_file():
-        raise ValueError('Sélectionne le dossier du jeu dans Outils → Paramètres.')
+        raise ValueError(ui('Sélectionne le dossier du jeu dans Outils → Paramètres.', 'Set the game folder in Tools → Settings.'))
     maps, _ = read_world_cache(game)
     candidates = [tile for tile in maps if 'occl' not in tile['path'].lower()]
     if not candidates:
-        raise ValueError('L’index du jeu ne contient aucune zone détaillable.')
+        raise ValueError(ui('L’index du jeu ne contient aucune zone détaillable.', 'The game index does not contain any suitable detail areas.'))
     def score(t):
         dist=sum(max(t['min'][k]-v,0,v-t['max'][k])**2 for k,v in enumerate([x,y]))
         middle=sum(((t['min'][k]+t['max'][k])/2-v)**2 for k,v in enumerate([x,y]))
@@ -324,7 +327,7 @@ def prepare_region(game,x,y,job=None,existing=None):
         log=run(['map','--game',game,chosen['path'],'-o',source])
         (out/'export.log').write_text(log,encoding='utf-8')
     match=re.search(r'around \(([-\d.]+), ([-\d.]+), ([-\d.]+)\)',log)
-    if not match:raise ValueError('Origine absente du journal openRAGE')
+    if not match:raise ValueError(ui('Origine absente du journal openRAGE', 'Origin not found in the OpenRAGE log'))
     j,unused=read_glb(source)
     origin=recover_region_origin(j,xml,[float(v)for v in match.groups()])
     del j,unused
@@ -343,15 +346,18 @@ def bake_native(source, out, origin, cell):
     project = ROOT / 'gta6mapper'
     editor = ROOT / 'tools/godot/Godot_v4.3-stable_win64_console.exe'
     release = ROOT / 'build/GTA6Mapper.exe'
-    if (project / 'project.godot').is_file() and editor.is_file():
+    embedded = os.environ.get('GTA6_MAPPER_ENGINE', '')
+    if embedded and pathlib.Path(embedded).is_absolute() and pathlib.Path(embedded).is_file():
+        launch = [embedded]
+    elif (project / 'project.godot').is_file() and editor.is_file():
         launch = [str(editor), '--path', str(project)]
     elif release.is_file() and release.with_suffix('.pck').is_file():
         launch = [str(release), '--main-pack', str(release.with_suffix('.pck'))]
     else:
-        raise ValueError('Moteur de préparation introuvable. Vérifie les fichiers GTA6Mapper.exe et GTA6Mapper.pck dans build/.')
+        raise ValueError(ui('Moteur de préparation introuvable. Vérifie les fichiers GTA6Mapper.exe et GTA6Mapper.pck dans build/.', 'Map preparation engine not found. Check GTA6Mapper.exe and GTA6Mapper.pck in build/.'))
 
-    launch += ['--rendering-method', 'gl_compatibility', '--resolution', '32x32',
-               '--position', '-32000,-32000']
+    # These workers only read geometry and write resources; they need no GPU or window.
+    launch += ['--headless']
     out = pathlib.Path(out)
     out.mkdir(parents=True, exist_ok=True)
     for script, log_name, script_args in (
@@ -365,7 +371,7 @@ def bake_native(source, out, origin, cell):
         )
         manifest = out / 'manifest.json'
         if result.returncode or not manifest.is_file():
-            raise ValueError(f'La préparation de la carte a échoué. Consulte {log}.')
+            raise ValueError(ui(f'La préparation de la carte a échoué. Consulte {log}.', f'Map preparation failed. See {log}.'))
     return json.loads(manifest.read_text(encoding='utf-8'))
 
 @contextmanager
@@ -388,7 +394,7 @@ def openrage_preparation_lock():
         state = kernel.WaitForSingleObject(handle, 3_600_000)
         acquired = state in (0, 0x80)
         if state == 0x102:
-            raise ValueError('Une autre préparation OpenRAGE est encore en cours.')
+            raise ValueError(ui('Une autre préparation OpenRAGE est encore en cours.', 'Another OpenRAGE preparation is still running.'))
         if not acquired:
             raise ctypes.WinError(ctypes.get_last_error())
         yield
@@ -402,15 +408,15 @@ def prepare_world(game=None, log=None):
     source = ROOT / 'mapping_app/previews/farmap.glb'
     game_dir = pathlib.Path(game) if game else None
     if game_dir and not (game_dir / 'levels.rpf').is_file():
-        raise ValueError('Sélectionne le dossier du jeu qui contient levels.rpf dans Outils → Paramètres.')
+        raise ValueError(ui('Sélectionne le dossier du jeu qui contient levels.rpf dans Outils → Paramètres.', 'Set the game folder containing levels.rpf in Tools → Settings.'))
     missing_index = game_dir and any(not openrage_cache_file(game_dir, prefix, extension).is_file()
                                      for prefix, extension in [('index', 'sqlite'), ('gta6-world', 'bin')])
     if not source.is_file() or missing_index:
         if not game_dir:
-            raise ValueError('Sélectionne le dossier du jeu qui contient levels.rpf dans Outils → Paramètres.')
+            raise ValueError(ui('Sélectionne le dossier du jeu qui contient levels.rpf dans Outils → Paramètres.', 'Set the game folder containing levels.rpf in Tools → Settings.'))
         openrage = ROOT / 'tools/openrage/openrage-v0.8.0-windows-x86_64/openrage.exe'
         if not openrage.is_file():
-            raise ValueError(f'Installe OpenRAGE 0.8.0 à cet emplacement : {openrage}')
+            raise ValueError(ui(f'Installe OpenRAGE 0.8.0 à cet emplacement : {openrage}', f'Install OpenRAGE 0.8.0 at this path: {openrage}'))
         source.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='farmap-', dir=source.parent) as folder:
             temporary_map = pathlib.Path(folder) / source.name
@@ -426,10 +432,10 @@ def prepare_world(game=None, log=None):
                             errors.seek(max(log.stat().st_size - 4096, 0))
                             locked = b'database is locked' in errors.read().lower()
                         if locked:
-                            raise ValueError('L’index OpenRAGE est utilisé par une autre préparation. Attends sa fin avant de relancer.')
-                        raise ValueError(f'Échec de la commande OpenRAGE {arguments[0]}. Consulte {log}.')
+                            raise ValueError(ui('L’index OpenRAGE est utilisé par une autre préparation. Attends sa fin avant de relancer.', 'Another preparation is using the OpenRAGE index. Wait for it to finish.'))
+                        raise ValueError(ui(f'Échec de la commande OpenRAGE {arguments[0]}. Consulte {log}.', f'OpenRAGE {arguments[0]} failed. See {log}.'))
             if not temporary_map.is_file():
-                raise ValueError(f'OpenRAGE n’a pas généré le fond de carte. Consulte {log}.')
+                raise ValueError(ui(f'OpenRAGE n’a pas généré le fond de carte. Consulte {log}.', f'OpenRAGE did not generate the base map. See {log}.'))
             temporary_map.replace(source)
     j,unused=read_glb(source);maps,nodes=read_world_cache(game);origin=recover_origin(j,nodes)
     del j,unused,nodes
@@ -469,4 +475,3 @@ if __name__=='__main__':
         try:result=dict(ok=True,model=name,path=prepare_model(name,game))
         except Exception as e:result=dict(ok=False,model=name,error=str(e))
         dest=pathlib.Path(job);tmp=dest.with_suffix('.tmp');tmp.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8');tmp.replace(dest)
-

@@ -31,27 +31,27 @@ func build(right: VBoxContainer, normal: VBoxContainer) -> void:
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(panel)
 	scroll.hide()
-	app.label("Éléments d’origine", panel)
+	app.label(MapperI18n.text("Éléments d’origine"), panel)
 	inspector = app.label("", panel, true)
 	inspector.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	controls.transform = app.button("Transformer…", panel, transform_dialog, "Déplacement, cap et échelle")
-	controls.duplicate = app.button("Dupliquer", panel, duplicate_selected, "Ctrl+D · ajoute une copie indépendante au projet")
-	controls.replace = app.button("Remplacer par le modèle du catalogue", panel, replace_selected)
-	controls.delete = app.button("Supprimer", panel, remove_selected, "Suppr · Ctrl+Z pour annuler")
-	controls.hide = app.button("Masquer ou réafficher", panel, toggle_hidden)
-	controls.restore = app.button("Restaurer l’original", panel, restore_selected)
-	controls.cut = app.button("Ouvrir la façade ici…", panel, cut_dialog, "Découpe locale du maillage dans le mappeur")
-	controls.sill = app.button("Régler le seuil de la dernière ouverture…", panel, adjust_sill)
-	controls.place = app.button("Placer le modèle dans l’ouverture", panel, place_in_opening)
-	app.button("Modifications du monde…", panel, records_dialog)
-	app.button("Calques du monde…", panel, layer_dialog)
+	controls.transform = app.button(MapperI18n.text("Transformer…"), panel, transform_dialog, MapperI18n.text("Déplacement, cap et échelle"))
+	controls.duplicate = app.button(MapperI18n.text("Dupliquer"), panel, duplicate_selected, MapperI18n.text("Ctrl+D · ajoute une copie indépendante au projet"))
+	controls.replace = app.button(MapperI18n.text("Remplacer par le modèle du catalogue"), panel, replace_selected)
+	controls.delete = app.button(MapperI18n.text("Supprimer"), panel, remove_selected, MapperI18n.text("Suppr · Ctrl+Z pour annuler"))
+	controls.hide = app.button(MapperI18n.text("Masquer ou réafficher"), panel, toggle_hidden)
+	controls.restore = app.button(MapperI18n.text("Restaurer l’original"), panel, restore_selected)
+	controls.cut = app.button(MapperI18n.text("Ouvrir la façade ici…"), panel, cut_dialog, MapperI18n.text("Découpe locale du maillage dans le mappeur"))
+	controls.sill = app.button(MapperI18n.text("Régler le seuil de la dernière ouverture…"), panel, adjust_sill)
+	controls.place = app.button(MapperI18n.text("Placer le modèle dans l’ouverture"), panel, place_in_opening)
+	app.button(MapperI18n.text("Modifications du monde…"), panel, records_dialog)
+	app.button(MapperI18n.text("Calques du monde…"), panel, layer_dialog)
 	var compare := CheckButton.new()
-	compare.text = "Voir la carte originale"
+	compare.text = MapperI18n.text("Voir la carte originale")
 	compare.toggled.connect(set_compare)
 	panel.add_child(compare)
 	controls.compare = compare
 	var collision := CheckButton.new()
-	collision.text = "Collisions de la sélection"
+	collision.text = MapperI18n.text("Collisions de la sélection")
 	collision.toggled.connect(func(value): collisions = value; needs_highlight = true)
 	panel.add_child(collision)
 
@@ -78,7 +78,7 @@ func action(index: int) -> void:
 
 func set_mode(value: int) -> void:
 	if value != 0 and (app.live_world == null or not app.live_world.enabled):
-		app.status("Activez le détail automatique pour sélectionner les éléments d’origine.")
+		app.status(MapperI18n.text("Activez le détail automatique pour sélectionner les éléments d’origine."))
 		return
 	mode = value
 	props_panel.visible = mode == 0
@@ -92,9 +92,9 @@ func set_mode(value: int) -> void:
 	else:
 		if original: set_compare(false)
 		app.refresh_selection()
-		app.view_label.text = "Perspective · coordonnées du jeu en mètres"
-	if mode == 1: app.view_label.text = "Sélection du monde · Ctrl+clic pour ajouter"
-	if mode == 2: app.view_label.text = "Édition géométrique · cliquez une façade"
+		app.view_label.text = MapperI18n.text("Perspective · coordonnées du jeu en mètres")
+	if mode == 1: app.view_label.text = MapperI18n.text("Sélection du monde · Ctrl+clic pour ajouter")
+	if mode == 2: app.view_label.text = MapperI18n.text("Édition géométrique · cliquez une façade")
 	app.canvas.grab_focus()
 	refresh()
 
@@ -103,7 +103,7 @@ func click(mouse: Vector2, toggle: bool) -> void:
 	if not toggle: selected.clear()
 	cut_hit.clear()
 	if hit.is_empty():
-		app.status("Aucun élément détaillé à cet endroit.")
+		app.status(MapperI18n.text("Aucun élément détaillé à cet endroit."))
 	else:
 		var id: String = hit.world_id
 		if toggle and selected.has(id):
@@ -112,7 +112,7 @@ func click(mouse: Vector2, toggle: bool) -> void:
 			selected[id] = app.live_world.world_records[id].base
 			if mode == 2:
 				cut_hit = hit
-				app.status("Façade visée. Cliquez sur « Ouvrir la façade ici… » pour délimiter l’ouverture.")
+				app.status(MapperI18n.text("Façade visée. Cliquez sur « Ouvrir la façade ici… » pour délimiter l’ouverture."))
 	refresh()
 
 func sync() -> void:
@@ -137,7 +137,7 @@ func set_compare(value: bool) -> void:
 	controls.compare.set_pressed_no_signal(value)
 	cut_hit.clear()
 	sync()
-	app.status("Carte originale affichée" if original else "Modifications du projet affichées")
+	app.status(MapperI18n.text("Carte originale affichée") if original else MapperI18n.text("Modifications du projet affichées"))
 
 func refresh() -> void:
 	if inspector == null: return
@@ -146,11 +146,11 @@ func refresh() -> void:
 	if count == 1:
 		var pose := EDIT.effective_transform(edit)
 		var coordinates: Array = app.v2g(pose.origin)
-		inspector.text = "%s\n%s\nX %.2f   Y %.2f   Z %.2f\nCap ajouté %.1f° · échelle %s\n%s" % [
+		inspector.text = MapperI18n.text("%s\n%s\nX %.2f   Y %.2f   Z %.2f\nCap ajouté %.1f° · échelle %s\n%s") % [
 			edit.label, edit.layer, coordinates[0], coordinates[1], coordinates[2], edit.yaw,
 			" × ".join(PackedStringArray(edit.scale.map(func(v): return "%.2f" % float(v)))), description(edit)]
 	else:
-		inspector.text = "%d éléments sélectionnés" % count if count > 0 else "Cliquez un élément détaillé. Les secteurs lointains se chargent en aperçu."
+		inspector.text = MapperI18n.text("%d éléments sélectionnés") % count if count > 0 else MapperI18n.text("Cliquez un élément détaillé. Les secteurs lointains se chargent en aperçu.")
 	var paused := original or count == 0
 	for key in ["transform", "duplicate", "replace", "delete", "hide", "restore"]:
 		controls[key].disabled = paused
@@ -216,11 +216,11 @@ func current(id: String) -> Dictionary:
 	return app.doc.world_edits.get(id, selected.get(id, {})).duplicate(true)
 
 func description(edit: Dictionary) -> String:
-	if edit.removed: return "Supprimé"
-	if edit.hidden: return "Masqué"
-	if edit.replacement != "": return "Remplacé par " + edit.replacement
-	if not edit.cuts.is_empty(): return "%d découpe(s)" % edit.cuts.size()
-	return "Transformé" if edit != EDIT.make_record(edit.model, edit.label, EDIT.unpack_transform(edit.origin)) else "Original"
+	if edit.removed: return MapperI18n.text("Supprimé")
+	if edit.hidden: return MapperI18n.text("Masqué")
+	if edit.replacement != "": return MapperI18n.text("Remplacé par ") + edit.replacement
+	if not edit.cuts.is_empty(): return MapperI18n.text("%d découpe(s)") % edit.cuts.size()
+	return MapperI18n.text("Transformé") if edit != EDIT.make_record(edit.model, edit.label, EDIT.unpack_transform(edit.origin)) else "Original"
 
 func patch(action: Callable, message: String) -> void:
 	if original or selected.is_empty(): return
@@ -233,7 +233,7 @@ func patch(action: Callable, message: String) -> void:
 	app.status(message)
 
 func remove_selected() -> void:
-	patch(func(edit): edit.removed = true, "%d élément(s) supprimé(s) · Ctrl+Z pour annuler" % selected.size())
+	patch(func(edit): edit.removed = true, MapperI18n.text("%d élément(s) supprimé(s) · Ctrl+Z pour annuler") % selected.size())
 
 func duplicate_selected() -> void:
 	if original or selected.is_empty(): return
@@ -249,7 +249,7 @@ func duplicate_selected() -> void:
 		if model.get("type") != "object": continue
 		copies.append({"model": model, "pose": EDIT.effective_transform(edit)})
 	if copies.is_empty():
-		app.status("Sélectionnez un prop visible et indépendant dont le modèle est dans le catalogue.")
+		app.status(MapperI18n.text("Sélectionnez un prop visible et indépendant dont le modèle est dans le catalogue."))
 		return
 	app.doc.checkpoint()
 	var ids := []
@@ -271,13 +271,13 @@ func duplicate_selected() -> void:
 	reset_selection()
 	set_mode(0)
 	app.refresh_objects()
-	var message := "%d copie(s) ajoutée(s) au projet · Ctrl+Z pour annuler" % ids.size()
-	if skipped > 0: message += " · %d élément(s) non duplicable(s)" % skipped
-	if preview_only > 0: message += " · %d copie(s) avec échelle ou inclinaison, réservée(s) à l’éditeur" % preview_only
+	var message := MapperI18n.text("%d copie(s) ajoutée(s) au projet · Ctrl+Z pour annuler") % ids.size()
+	if skipped > 0: message += MapperI18n.text(" · %d élément(s) non duplicable(s)") % skipped
+	if preview_only > 0: message += MapperI18n.text(" · %d copie(s) avec échelle ou inclinaison, réservée(s) à l’éditeur") % preview_only
 	app.status(message)
 
 func toggle_hidden() -> void:
-	patch(func(edit): edit.hidden = not edit.hidden, "Visibilité des éléments modifiée")
+	patch(func(edit): edit.hidden = not edit.hidden, MapperI18n.text("Visibilité des éléments modifiée"))
 
 func restore_selected() -> void:
 	if original: return
@@ -290,14 +290,14 @@ func restore_ids(ids: Array) -> void:
 	for id in existing: app.doc.world_edits.erase(id)
 	cut_hit.clear()
 	sync()
-	app.status("%d élément(s) restauré(s)" % existing.size())
+	app.status(MapperI18n.text("%d élément(s) restauré(s)") % existing.size())
 
 func replace_selected() -> void:
 	if app.chosen.is_empty() or app.cat.by_name[app.chosen].type != "object":
-		app.status("Sélectionnez un prop dans le catalogue pour le remplacement.")
+		app.status(MapperI18n.text("Sélectionnez un prop dans le catalogue pour le remplacement."))
 		return
 	var model: String = app.chosen
-	patch(func(edit): edit.replacement = model; edit.hidden = false; edit.removed = false, "Remplacement demandé : " + model)
+	patch(func(edit): edit.replacement = model; edit.hidden = false; edit.removed = false, MapperI18n.text("Remplacement demandé : ") + model)
 
 func focus() -> void:
 	if selected.is_empty(): return
@@ -315,20 +315,20 @@ func focus() -> void:
 
 func transform_dialog() -> void:
 	if original or selected.is_empty(): return
-	var dialog: AcceptDialog = app.make_dialog("Transformer la sélection du monde")
+	var dialog: AcceptDialog = app.make_dialog(MapperI18n.text("Transformer la sélection du monde"))
 	var content := VBoxContainer.new()
 	dialog.add_child(content)
-	app.label("Déplacement relatif (mètres, axes du jeu)", content)
+	app.label(MapperI18n.text("Déplacement relatif (mètres, axes du jeu)"), content)
 	var moves := []
 	for axis in ["X", "Y", "Z"]:
 		var line: HBoxContainer = app.row(content)
 		app.label(axis, line)
 		moves.append(app.spin(line, 0, -10000, 10000, 0.05))
-	app.label("Rotation ajoutée (degrés)", content)
+	app.label(MapperI18n.text("Rotation ajoutée (degrés)"), content)
 	var yaw: SpinBox = app.spin(content, 0, -360, 360, 1)
-	app.label("Facteurs d’échelle (axes locaux)", content)
+	app.label(MapperI18n.text("Facteurs d’échelle (axes locaux)"), content)
 	var size := []
-	for axis in ["Largeur", "Hauteur", "Profondeur"]:
+	for axis in [MapperI18n.text("Largeur"), MapperI18n.text("Hauteur"), MapperI18n.text("Profondeur")]:
 		var line: HBoxContainer = app.row(content)
 		app.label(axis, line)
 		size.append(app.spin(line, 1, 0.01, 100, 0.01))
@@ -339,7 +339,7 @@ func transform_dialog() -> void:
 			edit.yaw = fposmod(edit.yaw + yaw.value, 360.0)
 			var factor := Vector3(size[0].value, size[1].value, size[2].value)
 			edit.scale = EDIT.pack_vector((EDIT.vector(edit.scale) * factor).clamp(Vector3.ONE * 0.01, Vector3.ONE * 100.0)),
-			"Transformation appliquée au monde")
+			MapperI18n.text("Transformation appliquée au monde"))
 	)
 	dialog.popup_centered()
 
@@ -348,27 +348,27 @@ func cut_dialog() -> void:
 	var id: String = selected.keys()[0]
 	var draft := current(id)
 	if draft.replacement != "" or draft.cuts.size() >= 12:
-		app.status("Découpe indisponible sur ce remplacement ou limite de 12 découpes atteinte.")
+		app.status(MapperI18n.text("Découpe indisponible sur ce remplacement ou limite de 12 découpes atteinte."))
 		return
 	var point: Vector3 = cut_hit.position
 	var normal: Vector3 = cut_hit.normal
 	var toward := Vector3(normal.x, 0, normal.z).normalized()
 	if absf(normal.y) > 0.65 or toward.is_zero_approx():
-		app.status("Cliquez une surface verticale pour créer une ouverture.")
+		app.status(MapperI18n.text("Cliquez une surface verticale pour créer une ouverture."))
 		return
-	var dialog: AcceptDialog = app.make_dialog("Découper une ouverture")
-	dialog.ok_button_text = "Découper"
+	var dialog: AcceptDialog = app.make_dialog(MapperI18n.text("Découper une ouverture"))
+	dialog.ok_button_text = MapperI18n.text("Découper")
 	var content := VBoxContainer.new()
 	dialog.add_child(content)
-	app.label("Largeur (m)", content)
+	app.label(MapperI18n.text("Largeur (m)"), content)
 	var width: SpinBox = app.spin(content, 1.1, 0.1, 30, 0.05)
-	app.label("Hauteur (m)", content)
+	app.label(MapperI18n.text("Hauteur (m)"), content)
 	var height: SpinBox = app.spin(content, 2.15, 0.1, 30, 0.05)
-	app.label("Profondeur traversée (m)", content)
+	app.label(MapperI18n.text("Profondeur traversée (m)"), content)
 	var depth: SpinBox = app.spin(content, 1.0, 0.1, 20, 0.05)
-	app.label("Altitude du bas de l’ouverture (Z jeu)", content)
+	app.label(MapperI18n.text("Altitude du bas de l’ouverture (Z jeu)"), content)
 	var bottom: SpinBox = app.spin(content, point.y - 1.0, -1000, 10000, 0.025)
-	app.label("Le cadre jaune délimite la partie retirée dans le mappeur.", content, true)
+	app.label(MapperI18n.text("Le cadre jaune délimite la partie retirée dans le mappeur."), content, true)
 	var box_from_fields := func() -> Transform3D:
 		var centre := Vector3(point.x, bottom.value + height.value * 0.5, point.z) - toward * depth.value * 0.25
 		return Transform3D(Basis(Vector3.UP.cross(toward), Vector3.UP, toward), centre)
@@ -397,11 +397,11 @@ func adjust_sill() -> void:
 	var box := pose * EDIT.unpack_transform(cut.transform)
 	var half := EDIT.vector(cut.half_size)
 	var sill := (box * Vector3(0, -half.y, 0)).y
-	var dialog: AcceptDialog = app.make_dialog("Régler le seuil de l’ouverture")
-	dialog.ok_button_text = "Appliquer"
+	var dialog: AcceptDialog = app.make_dialog(MapperI18n.text("Régler le seuil de l’ouverture"))
+	dialog.ok_button_text = MapperI18n.text("Appliquer")
 	var content := VBoxContainer.new()
 	dialog.add_child(content)
-	app.label("Altitude du bas de l’ouverture (Z jeu)", content)
+	app.label(MapperI18n.text("Altitude du bas de l’ouverture (Z jeu)"), content)
 	var bottom: SpinBox = app.spin(content, sill, -1000, 10000, 0.025)
 	var preview := func(value: float):
 		set_opening_outline(cut_preview, box.translated(Vector3.UP * (value - sill)), half)
@@ -426,11 +426,11 @@ func show_cut_dialog(dialog: AcceptDialog, height: int) -> void:
 func start_cut(id: String, draft: Dictionary) -> void:
 	var definition: Dictionary = app.live_world.definitions.get(draft.model, {})
 	if definition.is_empty() or not pending_cut.is_empty():
-		app.status("Attendez le chargement du modèle sélectionné.")
+		app.status(MapperI18n.text("Attendez le chargement du modèle sélectionné."))
 		return
 	var key: String = app.live_world.request_geometry(id, draft, definition.parts)
 	pending_cut = {"id": id, "key": key, "draft": draft, "previous": current(id)}
-	app.status("Calcul de l’ouverture et des collisions…")
+	app.status(MapperI18n.text("Calcul de l’ouverture et des collisions…"))
 	refresh()
 	if app.live_world.geometry_cache.has(key):
 		finish_cut(key, app.live_world.geometry_cache[key])
@@ -441,26 +441,26 @@ func finish_cut(key: String, result: Dictionary) -> void:
 	pending_cut = {}
 	if current(task.id) != task.previous:
 		refresh()
-		app.status("Découpe annulée après un changement de sélection ou de projet.")
+		app.status(MapperI18n.text("Découpe annulée après un changement de sélection ou de projet."))
 		return
 	if result.has("error") or not result.get("changed", false):
 		refresh()
-		app.status(result.get("error", "Le volume ne traverse aucune face. Ajustez le point ou la profondeur."))
+		app.status(result.get("error", MapperI18n.text("Le volume ne traverse aucune face. Ajustez le point ou la profondeur.")))
 		return
 	app.doc.checkpoint()
 	app.doc.world_edits[task.id] = task.draft
 	sync()
-	app.status("Ouverture créée. La collision a été recalculée.")
+	app.status(MapperI18n.text("Ouverture créée. La collision a été recalculée."))
 
 func place_in_opening() -> void:
 	if selected.size() != 1 or original: return
 	var edit := current(selected.keys()[0])
 	if edit.cuts.is_empty() or app.chosen.is_empty():
-		app.status("Sélectionnez une porte ou un encadrement dans le catalogue.")
+		app.status(MapperI18n.text("Sélectionnez une porte ou un encadrement dans le catalogue."))
 		return
 	if not app.assets.bounds.has(app.chosen):
 		app.assets.request(app.chosen)
-		app.status("Le modèle se prépare. Relancez le placement dès que son aperçu apparaît.")
+		app.status(MapperI18n.text("Le modèle se prépare. Relancez le placement dès que son aperçu apparaît."))
 		return
 	var cut: Dictionary = edit.cuts.back()
 	var box := EDIT.effective_transform(edit) * EDIT.unpack_transform(cut.transform)
@@ -472,10 +472,10 @@ func place_in_opening() -> void:
 	item.layer = edit.layer
 	app.doc.selection = [item.id]
 	app.refresh_objects()
-	app.status("Modèle placé dans l’ouverture. Ajustez la porte en mode Objets ajoutés.")
+	app.status(MapperI18n.text("Modèle placé dans l’ouverture. Ajustez la porte en mode Objets ajoutés."))
 
 func records_dialog() -> void:
-	var dialog: AcceptDialog = app.make_dialog("Modifications du monde")
+	var dialog: AcceptDialog = app.make_dialog(MapperI18n.text("Modifications du monde"))
 	var content := VBoxContainer.new()
 	dialog.add_child(content)
 	var list := ItemList.new()
@@ -485,9 +485,9 @@ func records_dialog() -> void:
 		var edit: Dictionary = app.doc.world_edits[id]
 		list.add_item("%s · %s · %s" % [edit.layer, edit.label, description(edit)])
 		list.set_item_metadata(list.item_count - 1, id)
-	if list.item_count == 0: app.label("Aucune modification de la carte d’origine.", content, true)
+	if list.item_count == 0: app.label(MapperI18n.text("Aucune modification de la carte d’origine."), content, true)
 	var buttons: HBoxContainer = app.row(content)
-	app.button("Cadrer", buttons, func():
+	app.button(MapperI18n.text("Cadrer"), buttons, func():
 		var id := selected_record(list)
 		if id == "" or app.live_world == null: return
 		selected = {id: app.doc.world_edits[id]}
@@ -495,17 +495,17 @@ func records_dialog() -> void:
 		focus()
 		dialog.queue_free()
 	)
-	app.button("Restaurer la ligne", buttons, func():
+	app.button(MapperI18n.text("Restaurer la ligne"), buttons, func():
 		var id := selected_record(list)
 		if id == "": return
 		restore_ids([id])
 		list.remove_item(list.get_selected_items()[0])
 	)
-	app.button("Tout restaurer…", buttons, func():
+	app.button(MapperI18n.text("Tout restaurer…"), buttons, func():
 		dialog.queue_free()
 		if app.doc.world_edits.is_empty(): return
-		var confirm: AcceptDialog = app.make_dialog("Restaurer toute la carte")
-		confirm.dialog_text = "Retirer toutes les modifications du monde dans ce projet ? Vous pourrez annuler avec Ctrl+Z."
+		var confirm: AcceptDialog = app.make_dialog(MapperI18n.text("Restaurer toute la carte"))
+		confirm.dialog_text = MapperI18n.text("Retirer toutes les modifications du monde dans ce projet ? Vous pourrez annuler avec Ctrl+Z.")
 		confirm.confirmed.connect(func(): restore_ids(app.doc.world_edits.keys()))
 		confirm.popup_centered()
 	)
@@ -516,7 +516,7 @@ func selected_record(list: ItemList) -> String:
 	return str(list.get_item_metadata(indices[0])) if not indices.is_empty() else ""
 
 func layer_dialog() -> void:
-	var dialog: AcceptDialog = app.make_dialog("Calques du monde")
+	var dialog: AcceptDialog = app.make_dialog(MapperI18n.text("Calques du monde"))
 	var content := VBoxContainer.new()
 	dialog.add_child(content)
 	var scroll := ScrollContainer.new()
@@ -538,7 +538,7 @@ func layer_dialog() -> void:
 		options.add_child(item)
 		checks[name] = item
 	var field := LineEdit.new()
-	field.placeholder_text = "Affecter la sélection à un calque"
+	field.placeholder_text = MapperI18n.text("Affecter la sélection à un calque")
 	field.max_length = 80
 	field.editable = not selected.is_empty() and not original
 	content.add_child(field)
@@ -558,14 +558,14 @@ func layer_dialog() -> void:
 	dialog.popup_centered()
 
 func block_dialog() -> void:
-	var dialog: AcceptDialog = app.make_dialog("Ajouter un bloc intérieur")
+	var dialog: AcceptDialog = app.make_dialog(MapperI18n.text("Ajouter un bloc intérieur"))
 	var content := VBoxContainer.new()
 	dialog.add_child(content)
 	var kind := OptionButton.new()
-	for name in ["Sol", "Cloison", "Plafond", "Bloc"]: kind.add_item(name)
+	for name in [MapperI18n.text("Sol"), MapperI18n.text("Cloison"), MapperI18n.text("Plafond"), MapperI18n.text("Bloc")]: kind.add_item(name)
 	content.add_child(kind)
 	var values := []
-	for label in ["Largeur X (m)", "Hauteur Z (m)", "Profondeur Y (m)"]:
+	for label in [MapperI18n.text("Largeur X (m)"), MapperI18n.text("Hauteur Z (m)"), MapperI18n.text("Profondeur Y (m)")]:
 		var line: HBoxContainer = app.row(content)
 		app.label(label, line)
 		values.append(app.spin(line, 1, 0.02, 100, 0.05))
@@ -574,9 +574,9 @@ func block_dialog() -> void:
 		for axis in 3: values[axis].value = presets[index][axis]
 	fill.call(0)
 	kind.item_selected.connect(fill)
-	app.label("Le bloc est enregistré dans le projet. Le MapLoader ne prend en charge que les modèles du jeu.", content, true)
-	dialog.get_ok_button().text = "Placer dans la vue"
-	dialog.add_cancel_button("Annuler")
+	app.label(MapperI18n.text("Le bloc est enregistré dans le projet. Le MapLoader ne prend en charge que les modèles du jeu."), content, true)
+	dialog.get_ok_button().text = MapperI18n.text("Placer dans la vue")
+	dialog.add_cancel_button(MapperI18n.text("Annuler"))
 	dialog.canceled.connect(dialog.queue_free)
 	dialog.confirmed.connect(func(): app.prepare_block(Vector3(values[0].value, values[1].value, values[2].value), kind.get_item_text(kind.selected)))
 	dialog.popup_centered()

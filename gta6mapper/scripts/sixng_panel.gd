@@ -77,47 +77,47 @@ func open() -> void:
 
 func build_dialog() -> void:
 	dialog = AcceptDialog.new()
-	dialog.title = "SixNG · Préparer une zone"
+	dialog.title = MapperI18n.text("SixNG · Préparer une zone")
 	dialog.min_size = Vector2i(850, 300)
-	dialog.get_ok_button().text = "Retour à la carte"
+	dialog.get_ok_button().text = MapperI18n.text("Retour à la carte")
 	editor.ui.add_child(dialog)
 	var content := VBoxContainer.new()
 	dialog.add_child(content)
 	build_preparation(content)
 	var advanced := VBoxContainer.new()
-	var options_button: Button = editor.button("Import manuel et coordonnées", content, func(): advanced.visible = not advanced.visible)
+	var options_button: Button = editor.button(MapperI18n.text("Import manuel et coordonnées"), content, func(): advanced.visible = not advanced.visible)
 	options_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	content.add_child(advanced)
 	advanced.hide()
 
 	var settings: HBoxContainer = editor.row(advanced)
-	editor.button("Changer le dossier du jeu…", settings, choose_game)
+	editor.button(MapperI18n.text("Changer le dossier du jeu…"), settings, choose_game)
 	var source: HBoxContainer = editor.row(advanced)
-	editor.label("Dossier d’export", source)
+	editor.label(MapperI18n.text("Dossier d’export"), source)
 	folder = LineEdit.new()
-	folder.placeholder_text = "Dossier contenant placements, paths, lights, collision ou navmesh"
+	folder.placeholder_text = MapperI18n.text("Dossier contenant placements, paths, lights, collision ou navmesh")
 	folder.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	folder.text_submitted.connect(func(_path): load_region())
 	source.add_child(folder)
-	editor.button("Parcourir…", source, func(): choose_file(true))
-	load_button = editor.button("Charger le dossier", source, load_region)
+	editor.button(MapperI18n.text("Parcourir…"), source, func(): choose_file(true))
+	load_button = editor.button(MapperI18n.text("Charger le dossier"), source, load_region)
 
 	var area: HBoxContainer = editor.row(advanced)
 	editor.label("Centre jeu X / Y", area)
 	center_x = editor.spin(area, 0, -100000, 100000, 0.1)
 	center_y = editor.spin(area, 0, -100000, 100000, 0.1)
-	editor.label("Demi-largeur", area)
+	editor.label(MapperI18n.text("Demi-largeur"), area)
 	radius = editor.spin(area, 150, 25, 1500, 5)
 	radius.suffix = " m"
-	editor.button("Centre de la vue", area, use_camera)
+	editor.button(MapperI18n.text("Centre de la vue"), area, use_camera)
 	for spin_box in [center_x, center_y, radius]:
 		spin_box.value_changed.connect(func(_value): update_bbox())
 	var bbox: HBoxContainer = editor.row(advanced)
 	bbox_label = editor.label("", bbox, true)
 	bbox_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	editor.button("Copier --bbox", bbox, copy_bbox, "Filtre à coller dans une commande d’export SixNG")
+	editor.button(MapperI18n.text("Copier --bbox"), bbox, copy_bbox, MapperI18n.text("Filtre à coller dans une commande d’export SixNG"))
 
-	summary = editor.label("La première préparation peut prendre plusieurs minutes. Les visites suivantes réutilisent les données déjà lues.", content, true)
+	summary = editor.label(MapperI18n.text("La première préparation peut prendre plusieurs minutes. Les visites suivantes réutilisent les données déjà lues."), content, true)
 	summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	result_panel = VBoxContainer.new()
 	result_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -126,7 +126,7 @@ func build_dialog() -> void:
 	var layer_row: HBoxContainer = editor.row(result_panel)
 	for key in Data.LABELS:
 		var toggle := CheckBox.new()
-		toggle.text = Data.LABELS[key]
+		toggle.text = MapperI18n.text(Data.LABELS[key])
 		toggle.add_theme_color_override("font_color", Data.COLORS[key])
 		toggle.button_pressed = true
 		toggle.disabled = true
@@ -136,15 +136,15 @@ func build_dialog() -> void:
 
 	var bar: HBoxContainer = editor.row(result_panel)
 	kind = OptionButton.new()
-	kind.add_item("Tous les types")
+	kind.add_item(MapperI18n.text("Tous les types"))
 	kind.set_item_metadata(0, "")
 	for key in Data.LABELS:
-		kind.add_item(Data.LABELS[key])
+		kind.add_item(MapperI18n.text(Data.LABELS[key]))
 		kind.set_item_metadata(kind.item_count - 1, key)
 	kind.item_selected.connect(func(_index): refresh_items())
 	bar.add_child(kind)
 	filter = LineEdit.new()
-	filter.placeholder_text = "Nom, identifiant, fichier de carte ou hash"
+	filter.placeholder_text = MapperI18n.text("Nom, identifiant, fichier de carte ou hash")
 	filter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	filter.text_changed.connect(func(_text): refresh_items())
 	bar.add_child(filter)
@@ -167,22 +167,22 @@ func build_dialog() -> void:
 	split.add_child(details)
 
 	var actions: HBoxContainer = editor.row(result_panel)
-	focus_button = editor.button("Cadrer sur la carte", actions, focus_record)
-	copy_button = editor.button("Copier XYZ", actions, copy_position)
-	catalog_button = editor.button("Dans le catalogue", actions, find_catalogue)
-	mesh_button = editor.button("Afficher la tuile 3D", actions, show_mesh)
+	focus_button = editor.button(MapperI18n.text("Cadrer sur la carte"), actions, focus_record)
+	copy_button = editor.button(MapperI18n.text("Copier XYZ"), actions, copy_position)
+	catalog_button = editor.button(MapperI18n.text("Dans le catalogue"), actions, find_catalogue)
+	mesh_button = editor.button(MapperI18n.text("Afficher la tuile 3D"), actions, show_mesh)
 	var files: HBoxContainer = editor.row(content)
-	preview_button = editor.button("Aperçu GLB / LOD…", files, func(): choose_file(false), "Ouvre un GLB SixNG dans un visualiseur séparé")
-	reset_button = editor.button("Retirer les références", files, clear_region)
+	preview_button = editor.button(MapperI18n.text("Aperçu GLB / LOD…"), files, func(): choose_file(false), MapperI18n.text("Ouvre un GLB SixNG dans un visualiseur séparé"))
+	reset_button = editor.button(MapperI18n.text("Retirer les références"), files, clear_region)
 	reset_button.disabled = true
 	update_bbox()
 	refresh_items()
 	refresh_preparation_buttons()
 
 func build_preparation(parent: VBoxContainer) -> void:
-	editor.label("Cadre le quartier sur la carte, puis clique sur Préparer cette zone.", parent)
+	editor.label(MapperI18n.text("Cadre le quartier sur la carte, puis clique sur Préparer cette zone."), parent)
 	var controls: HBoxContainer = editor.row(parent)
-	editor.label("Taille de la zone", controls)
+	editor.label(MapperI18n.text("Taille de la zone"), controls)
 	zone_size = OptionButton.new()
 	for size in [150, 300, 600]:
 		var index := zone_size.item_count
@@ -190,18 +190,18 @@ func build_preparation(parent: VBoxContainer) -> void:
 		zone_size.set_item_metadata(index, size)
 	zone_size.select(1)
 	controls.add_child(zone_size)
-	prepare_button = editor.button("Préparer cette zone", controls, prepare_camera_zone)
-	last_button = editor.button("Dernière zone", controls, reopen_last_zone)
-	cancel_button = editor.button("Annuler", controls, cancel_preparation)
+	prepare_button = editor.button(MapperI18n.text("Préparer cette zone"), controls, prepare_camera_zone)
+	last_button = editor.button(MapperI18n.text("Dernière zone"), controls, reopen_last_zone)
+	cancel_button = editor.button(MapperI18n.text("Annuler"), controls, cancel_preparation)
 	var options: HBoxContainer = editor.row(parent)
 	collision_option = CheckBox.new()
 	collision_option.text = "Collisions"
-	collision_option.tooltip_text = "Ajoute les maillages physiques. Cette option peut prendre plus de temps et d’espace."
+	collision_option.tooltip_text = MapperI18n.text("Ajoute les maillages physiques. Cette option peut prendre plus de temps et d’espace.")
 	options.add_child(collision_option)
 	navmesh_option = CheckBox.new()
-	navmesh_option.text = "Surfaces navigables"
+	navmesh_option.text = MapperI18n.text("Surfaces navigables")
 	options.add_child(navmesh_option)
-	game_button = editor.button("Choisir le dossier du jeu…", options, choose_game)
+	game_button = editor.button(MapperI18n.text("Choisir le dossier du jeu…"), options, choose_game)
 	progress_bar = ProgressBar.new()
 	progress_bar.show_percentage = false
 	progress_bar.custom_minimum_size.y = 8.0
@@ -277,7 +277,7 @@ func advance_preparation(event: Dictionary) -> void:
 		var task := Data.load_folder.bind(automatic_plan.zone, automatic_plan.area,
 			PackedStringArray(editor.cat.by_name.keys()), automatic_plan.shared, automatic_plan.types)
 		if start_job("automatic", task):
-			summary.text = "Affichage de la zone en cours…"
+			summary.text = MapperI18n.text("Affichage de la zone en cours…")
 			summary.tooltip_text = ""
 		else:
 			automatic_plan = {}
@@ -285,7 +285,7 @@ func advance_preparation(event: Dictionary) -> void:
 	elif not event.is_empty():
 		progress_bar.max_value = event.total
 		progress_bar.value = event.completed
-		var text := "%s · étape %d sur %d · %d min %02d s" % [
+		var text := MapperI18n.text("%s · étape %d sur %d · %d min %02d s") % [
 			event.label, event.completed + 1, event.total, int(event.seconds) / 60, int(event.seconds) % 60]
 		if summary.text != text:
 			summary.text = text
@@ -296,18 +296,18 @@ func advance_preparation(event: Dictionary) -> void:
 func cancel_preparation() -> void:
 	if runner.cancel():
 		automatic_plan = {}
-		summary.text = "Préparation arrêtée. Les étapes terminées seront réutilisées."
+		summary.text = MapperI18n.text("Préparation arrêtée. Les étapes terminées seront réutilisées.")
 		summary.tooltip_text = ""
 		editor.status(summary.text)
 	else:
-		summary.text = "SixNG termine une opération. Réessaie dans un instant."
+		summary.text = MapperI18n.text("SixNG termine une opération. Réessaie dans un instant.")
 	refresh_preparation_buttons()
 
 func choose_game() -> void:
 	if runner.running or worker != null:
 		return
 	var prompt := FileDialog.new()
-	prompt.title = "Choisir le dossier GTA VI"
+	prompt.title = MapperI18n.text("Choisir le dossier GTA VI")
 	prompt.access = FileDialog.ACCESS_FILESYSTEM
 	prompt.file_mode = FileDialog.FILE_MODE_OPEN_DIR
 	var current := MapperPaths.game()
@@ -317,18 +317,18 @@ func choose_game() -> void:
 	prompt.dir_selected.connect(func(path):
 		prompt.queue_free()
 		if not FileAccess.file_exists(path.path_join("levels.rpf")):
-			summary.text = "Ce dossier ne contient pas levels.rpf. Choisis l’installation GTA VI."
+			summary.text = MapperI18n.text("Ce dossier ne contient pas levels.rpf. Choisis l’installation GTA VI.")
 			return
 		var config := ConfigFile.new()
 		var result := config.load("user://settings.cfg")
 		if result not in [OK, ERR_FILE_NOT_FOUND]:
-			summary.text = "Impossible de lire les réglages actuels du mappeur."
+			summary.text = MapperI18n.text("Impossible de lire les réglages actuels du mappeur.")
 			return
 		config.set_value("paths", "game", path)
 		if config.save("user://settings.cfg") != OK:
-			summary.text = "Impossible d’enregistrer le dossier du jeu."
+			summary.text = MapperI18n.text("Impossible d’enregistrer le dossier du jeu.")
 			return
-		summary.text = "Dossier du jeu détecté. Tu peux préparer la zone."
+		summary.text = MapperI18n.text("Dossier du jeu détecté. Tu peux préparer la zone.")
 		summary.tooltip_text = ""
 		refresh_preparation_buttons()
 	)
@@ -350,13 +350,13 @@ func update_bbox() -> void:
 
 func copy_bbox() -> void:
 	DisplayServer.clipboard_set(Data.bbox_arg(current_area()))
-	editor.status("Filtre régional SixNG copié")
+	editor.status(MapperI18n.text("Filtre régional SixNG copié"))
 
 func choose_file(directory: bool) -> void:
 	if worker != null or runner.running:
 		return
 	var prompt := FileDialog.new()
-	prompt.title = "Choisir la sortie de SixNG" if directory else "Ouvrir un modèle ou une scène GLB"
+	prompt.title = MapperI18n.text("Choisir la sortie de SixNG") if directory else MapperI18n.text("Ouvrir un modèle ou une scène GLB")
 	prompt.access = FileDialog.ACCESS_FILESYSTEM
 	prompt.file_mode = FileDialog.FILE_MODE_OPEN_DIR if directory else FileDialog.FILE_MODE_OPEN_FILE
 	if DirAccess.dir_exists_absolute(folder.text.strip_edges()):
@@ -365,7 +365,7 @@ func choose_file(directory: bool) -> void:
 	if directory:
 		prompt.dir_selected.connect(func(path): folder.text = path; prompt.queue_free(); load_region())
 	else:
-		prompt.add_filter("*.glb", "Modèles glTF binaires")
+		prompt.add_filter("*.glb", MapperI18n.text("Modèles glTF binaires"))
 		prompt.file_selected.connect(func(path): prompt.queue_free(); open_preview(path))
 	dialog.add_child(prompt)
 	prompt.popup_centered_ratio(0.65)
@@ -375,17 +375,17 @@ func load_region() -> void:
 		return
 	var path := folder.text.strip_edges()
 	if not path.is_absolute_path() or not DirAccess.dir_exists_absolute(path):
-		summary.text = "Indiquez un dossier d’export SixNG existant."
+		summary.text = MapperI18n.text("Indiquez un dossier d’export SixNG existant.")
 		return
 	if start_job("region", Data.load_folder.bind(path, current_area(), PackedStringArray(editor.cat.by_name.keys()))):
-		summary.text = "Lecture des exports SixNG en cours…"
+		summary.text = MapperI18n.text("Lecture des exports SixNG en cours…")
 
 func start_job(name: String, work: Callable) -> bool:
 	worker = Thread.new()
 	var error := worker.start(work)
 	if error != OK:
 		worker = null
-		summary.text = "Impossible de démarrer la lecture · " + error_string(error)
+		summary.text = MapperI18n.text("Impossible de démarrer la lecture · ") + error_string(error)
 		return false
 	job = name
 	refresh_preparation_buttons()
@@ -400,7 +400,7 @@ func _process(delta: float) -> void:
 	if worker != null and not worker.is_alive():
 		var result = worker.wait_to_finish()
 		if not result is Dictionary:
-			result = {"error": "La lecture SixNG a été interrompue."}
+			result = {"error": MapperI18n.text("La lecture SixNG a été interrompue.")}
 		worker = null
 		match job:
 			"region": apply_region(result)
@@ -422,7 +422,7 @@ func apply_region(result: Dictionary) -> void:
 		summary.text = result.error
 		return
 	if result.sources.is_empty():
-		summary.text = "Aucun export reconnu. Choisissez le dossier qui contient les sous-dossiers SixNG."
+		summary.text = MapperI18n.text("Aucun export reconnu. Choisissez le dossier qui contient les sous-dossiers SixNG.")
 		return
 	var first_zone := data.is_empty()
 	empty_layers()
@@ -445,14 +445,14 @@ func apply_region(result: Dictionary) -> void:
 					p - Vector3.FORWARD * size, p + Vector3.FORWARD * size, p, p + Vector3.UP * size * 2]))
 		add_lines(layers[key], lines, Data.COLORS[key])
 	var area: Rect2 = data.area
-	summary.text = "Zone de %d × %d m prête · %d calques disponibles" % [area.size.x, area.size.y, data.sources.size()]
+	summary.text = MapperI18n.text("Zone de %d × %d m prête · %d calques disponibles") % [area.size.x, area.size.y, data.sources.size()]
 	if not data.notices.is_empty():
 		var notice: String = data.notices[0]
 		summary.text += "\n" + notice + (" (+%d)" % (data.notices.size() - 1) if data.notices.size() > 1 else "")
 		summary.tooltip_text = "\n".join(data.notices)
 	else:
 		summary.tooltip_text = ""
-	editor.status("Références SixNG chargées")
+	editor.status(MapperI18n.text("Références SixNG chargées"))
 	refresh_items()
 
 func empty_layers() -> void:
@@ -470,7 +470,7 @@ func clear_region() -> void:
 		dialog.popup_centered(Vector2i(900, 325))
 	for toggle in layer_toggles.values():
 		toggle.disabled = true
-	summary.text = "Références retirées de la carte."
+	summary.text = MapperI18n.text("Références retirées de la carte.")
 	summary.tooltip_text = ""
 	reset_button.disabled = true
 	refresh_items()
@@ -517,15 +517,15 @@ func refresh_items() -> void:
 			count += 1
 			if items.item_count == LIST_LIMIT:
 				continue
-			var index := items.add_item("%s · %s" % [Data.LABELS[layer], record.name])
+			var index := items.add_item("%s · %s" % [MapperI18n.text(Data.LABELS[layer]), record.name])
 			items.set_item_metadata(index, record)
 			items.set_item_custom_fg_color(index, Data.COLORS[layer])
-	result_count.text = "%d résultats" % count if count <= LIST_LIMIT else "%d / %d · affinez la recherche" % [LIST_LIMIT, count]
+	result_count.text = MapperI18n.text("%d résultats") % count if count <= LIST_LIMIT else MapperI18n.text("%d / %d · affinez la recherche") % [LIST_LIMIT, count]
 	update_actions()
 
 func select_item(index: int) -> void:
 	selected = items.get_item_metadata(index)
-	var title := "%s · %s\nXYZ jeu · %s\n\n" % [Data.LABELS[selected.kind], selected.name, position_text(selected.position)]
+	var title := MapperI18n.text("%s · %s\nXYZ jeu · %s\n\n") % [MapperI18n.text(Data.LABELS[selected.kind]), selected.name, position_text(selected.position)]
 	details.text = title + JSON.stringify(selected.details, "  ", false)
 	update_actions()
 
@@ -542,7 +542,7 @@ static func position_text(p: Vector3) -> String:
 func copy_position() -> void:
 	if not selected.is_empty():
 		DisplayServer.clipboard_set(position_text(selected.position))
-		editor.status("Coordonnées de la référence SixNG copiées")
+		editor.status(MapperI18n.text("Coordonnées de la référence SixNG copiées"))
 
 func focus_record() -> void:
 	if selected.is_empty():
@@ -556,7 +556,7 @@ func focus_record() -> void:
 	editor.world.refresh()
 	dialog.hide()
 	editor.canvas.grab_focus()
-	editor.status("Référence SixNG cadrée · " + selected.name)
+	editor.status(MapperI18n.text("Référence SixNG cadrée · ") + selected.name)
 
 func selected_model() -> String:
 	var info: Dictionary = selected.get("details", {})
@@ -574,20 +574,20 @@ func show_mesh() -> void:
 		return
 	pending_record = selected
 	if start_job("mesh", read_glb.bind(selected.file, false)):
-		summary.text = "Lecture de la tuile GLB…"
+		summary.text = MapperI18n.text("Lecture de la tuile GLB…")
 
 static func read_glb(path: String, read_metadata: bool) -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
 	if file == null or file.get_length() > Data.MAX_GLB or file.get_length() < 12:
-		return {"error": "GLB illisible ou supérieur à 64 Mio · " + path.get_file()}
+		return {"error": MapperI18n.text("GLB illisible ou supérieur à 64 Mio · ") + path.get_file()}
 	if file.get_32() != 0x46546c67:
-		return {"error": "Fichier GLB invalide · " + path.get_file()}
+		return {"error": MapperI18n.text("Fichier GLB invalide · ") + path.get_file()}
 	file.close()
 	var document := GLTFDocument.new()
 	var state := GLTFState.new()
 	var error := document.append_from_file(path, state)
 	if error != OK:
-		return {"error": "Échec de lecture GLB · " + error_string(error)}
+		return {"error": MapperI18n.text("Échec de lecture GLB · ") + error_string(error)}
 	var metadata = Data.read_json(path.get_base_dir().path_join("model.json"), 8 * 1024 * 1024) if read_metadata else null
 	return {"document": document, "state": state, "file": path, "metadata": metadata}
 
@@ -597,7 +597,7 @@ func apply_mesh(result: Dictionary) -> void:
 		return
 	var scene: Node3D = result.document.generate_scene(result.state)
 	if scene == null:
-		summary.text = "La tuile GLB ne contient pas de scène exploitable."
+		summary.text = MapperI18n.text("La tuile GLB ne contient pas de scène exploitable.")
 		return
 	var key: String = pending_record.kind
 	var wrapper := Node3D.new()
@@ -610,7 +610,7 @@ func apply_mesh(result: Dictionary) -> void:
 	scene.free()
 	if wrapper.get_child_count() == 0:
 		wrapper.free()
-		summary.text = "La tuile GLB ne contient aucun maillage."
+		summary.text = MapperI18n.text("La tuile GLB ne contient aucun maillage.")
 		return
 	if meshes.has(key):
 		layers[key].remove_child(meshes[key])
@@ -618,7 +618,7 @@ func apply_mesh(result: Dictionary) -> void:
 	layers[key].add_child(wrapper)
 	meshes[key] = wrapper
 	layer_toggles[key].button_pressed = true
-	summary.text = "Tuile affichée · %s · %s" % [Data.LABELS[key], pending_record.name]
+	summary.text = MapperI18n.text("Tuile affichée · %s · %s") % [MapperI18n.text(Data.LABELS[key]), pending_record.name]
 	editor.status(summary.text)
 
 static func copy_meshes(node: Node, parent: Node3D, transform: Transform3D, material: Material) -> void:
@@ -638,8 +638,8 @@ func open_preview(path: String) -> void:
 	if is_instance_valid(preview):
 		preview.queue_free()
 	preview = AcceptDialog.new()
-	preview.title = "SixNG · Aperçu GLB"
-	preview.get_ok_button().text = "Fermer"
+	preview.title = MapperI18n.text("SixNG · Aperçu GLB")
+	preview.get_ok_button().text = MapperI18n.text("Fermer")
 	preview.close_requested.connect(preview.queue_free)
 	preview.confirmed.connect(preview.queue_free)
 	dialog.add_child(preview)
@@ -690,7 +690,7 @@ func load_preview(path: String) -> void:
 	if worker != null:
 		return
 	preview_models.disabled = true
-	preview_title.text = "Lecture du modèle…"
+	preview_title.text = MapperI18n.text("Lecture du modèle…")
 	if not start_job("preview", read_glb.bind(path, true)):
 		preview_title.text = summary.text
 		preview_models.disabled = preview_models.item_count < 2
@@ -707,12 +707,12 @@ func apply_preview(result: Dictionary) -> void:
 		return
 	var scene: Node3D = result.document.generate_scene(result.state)
 	if scene == null:
-		preview_title.text = "Aucune scène GLB exploitable."
+		preview_title.text = MapperI18n.text("Aucune scène GLB exploitable.")
 		return
 	var box := Assets.measure(scene)
 	if not box.has_surface() or not box.is_finite():
 		scene.free()
-		preview_title.text = "Aucune géométrie visible dans cette scène."
+		preview_title.text = MapperI18n.text("Aucune géométrie visible dans cette scène.")
 		return
 	preview_holder.rotation.y = 0.0
 	preview_holder.add_child(scene)

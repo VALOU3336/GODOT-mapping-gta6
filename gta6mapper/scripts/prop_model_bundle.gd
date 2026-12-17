@@ -38,12 +38,12 @@ static func prepare(root: String, game: String, staging: String, data: Dictionar
 		groups[key].append(item)
 		options_requested = options_requested or not item.collision or item.damageable
 	if data.count + data.props.size() > MapperRuntimeExport.MAX_ENTRIES:
-		return {"error": "Le chargeur accepte 8 192 opérations par export."}
+		return {"error": MapperI18n.text("Le chargeur accepte 8 192 opérations par export.")}
 	var available := available_profiles(data.stock_dependencies)
-	if available.is_empty(): return {"error": "Aucun profil de ressource compatible n’est disponible pour cet export."}
+	if available.is_empty(): return {"error": MapperI18n.text("Aucun profil de ressource compatible n’est disponible pour cet export.")}
 	if groups.size() > available.size():
 		return legacy(root, game, staging, data, options_requested,
-			"Cet export demande %d variantes de modèle ou de taille pour %d ressources disponibles." % [groups.size(), available.size()])
+			MapperI18n.text("Cet export demande %d variantes de modèle ou de taille pour %d ressources disponibles.") % [groups.size(), available.size()])
 
 	var godot := Bundle.baker(root)
 	var native := Bundle.tool(root, "facade-native.exe", true)
@@ -52,11 +52,11 @@ static func prepare(root: String, game: String, staging: String, data: Dictionar
 	var title := game.path_join("game_scarlett_master.exe")
 	for path in [godot, native, converter, archive, title]:
 		if not FileAccess.file_exists(path):
-			return legacy(root, game, staging, data, options_requested, "Outil du nouvel export introuvable : " + path)
+			return legacy(root, game, staging, data, options_requested, MapperI18n.text("Outil du nouvel export introuvable : ") + path)
 	var job := root.path_join("cache/mapper/jobs/models-%d-%d" % [OS.get_process_id(), Time.get_ticks_usec()])
 	var declared := Bundle.command(job.path_join("profiles.log"), native, ["prop-resource-profiles"])
 	if declared.code != 0 or str(declared.message).replace("\r\n", "\n") != FileAccess.get_file_as_string(PROFILES).strip_edges().replace("\r\n", "\n"):
-		return {"error": "Le moteur de fabrication n’utilise pas les mêmes profils que ce Mapper. Installe le kit multi-textures associé."}
+		return {"error": MapperI18n.text("Le moteur de fabrication n’utilise pas les mêmes profils que ce Mapper. Installe le kit multi-textures associé.")}
 	var overlays := PackedStringArray()
 	var rows := PackedStringArray()
 	var notes := PackedStringArray()
@@ -68,7 +68,7 @@ static func prepare(root: String, game: String, staging: String, data: Dictionar
 		if item.model == MapperCustomProps.SAMPLE:
 			var sample := root.path_join("gta6mapper/data/kenney-box.glb")
 			if FileAccess.file_exists(sample): item.path = sample
-		if not FileAccess.file_exists(item.path): return {"error": "%s · GLB source introuvable" % item.label}
+		if not FileAccess.file_exists(item.path): return {"error": MapperI18n.text("%s · GLB source introuvable") % item.label}
 		item.position = [0.0, 0.0, 0.0]
 		item.heading = 0.0
 		var digest := FileAccess.get_sha256(item.path)
@@ -83,34 +83,34 @@ static func prepare(root: String, game: String, staging: String, data: Dictionar
 		var preferred: Array = entry.preferred.filter(func(d): return d in available)
 		var result := model(root, folder, archive, title, godot, native, converter, entry.item, available, preferred)
 		if not result.error.is_empty():
-			return {"error": result.error + "\nJournal de préparation\n" + job}
+			return {"error": result.error + MapperI18n.text("\nJournal de préparation\n") + job}
 		available.erase(result.donor)
 		if result.emission_omitted:
-			notes.append("%s · la couleur du matériau émissif est conservée. Le profil de jeu ne reproduit pas sa lumière." % entry.item.label)
+			notes.append(MapperI18n.text("%s · la couleur du matériau émissif est conservée. Le profil de jeu ne reproduit pas sa lumière.") % entry.item.label)
 		var image := "diffuse-%s.png" % result.donor.texture
 		textures.append({"file": image, "source": result.atlas, "key": result.donor.texture, "store": result.donor.store, "model": result.donor.key})
 		overlays.append(result.overlay)
 		for placement: Dictionary in entry.placements:
 			var spawn := MapperRuntimeExport.spawn_text(result.donor.key, placement.position, placement.heading, 0, result.donor.name)
 			rows.append("P p%s %s %d %d 145" % [str(placement.id).sha256_text().left(24), spawn, int(placement.collision), int(placement.damageable)])
-	if overlays.is_empty(): return {"error": "Aucune ressource de prop préparée."}
+	if overlays.is_empty(): return {"error": MapperI18n.text("Aucune ressource de prop préparée.")}
 	var merged := overlays[0]
 	if overlays.size() > 1:
 		merged = job.path_join("combined.rpfmod")
 		var args := PackedStringArray(["combine-resource-overlays", archive, title, merged])
 		args.append_array(overlays)
 		var combined := Bundle.command(job.path_join("merge.log"), native, args)
-		if combined.code != 0: return {"error": combined.message + "\nJournal de préparation\n" + job}
+		if combined.code != 0: return {"error": combined.message + MapperI18n.text("\nJournal de préparation\n") + job}
 	if DirAccess.copy_absolute(merged, staging.path_join(Bundle.RESOURCE)) != OK:
-		return {"error": "Impossible de copier les ressources des props."}
+		return {"error": MapperI18n.text("Impossible de copier les ressources des props.")}
 	for texture in textures:
 		if DirAccess.copy_absolute(texture.source, staging.path_join(texture.file)) != OK:
-			return {"error": "Impossible de copier la texture " + str(texture.file)}
+			return {"error": MapperI18n.text("Impossible de copier la texture ") + str(texture.file)}
 		texture.erase("source")
 	data.package = VERSION + str(data.package).substr(MapperRuntimeExport.HEADER.length()) + "\n".join(rows) + "\n"
 	data.mapping_format = VERSION
 	data.count += rows.size()
-	notes.insert(0, "%d placements personnalisés utilisent %d modèles avec leurs textures." % [rows.size(), textures.size()])
+	notes.insert(0, MapperI18n.text("%d placements personnalisés utilisent %d modèles avec leurs textures.") % [rows.size(), textures.size()])
 	return {"error": "", "textures": textures, "notes": notes}
 
 static func legacy(root: String, game: String, staging: String, data: Dictionary, options_requested: bool, reason: String) -> Dictionary:
@@ -118,11 +118,11 @@ static func legacy(root: String, game: String, staging: String, data: Dictionary
 	var result := Bundle.prepare(root, game, staging, data)
 	if not result.error.is_empty():
 		return {"error": reason + "\n" + str(result.error)}
-	result.notes.append("Export groupé utilisé. " + reason)
+	result.notes.append(MapperI18n.text("Export groupé utilisé. ") + reason)
 	return result
 
 static func model(root: String, folder: String, archive: String, title: String, godot: String, native: String, converter: String, item: Dictionary, donors: Array, preferred: Array) -> Dictionary:
-	if donors.is_empty(): return {"error": "Aucune ressource compatible ne reste disponible pour %s." % item.label}
+	if donors.is_empty(): return {"error": MapperI18n.text("Aucune ressource compatible ne reste disponible pour %s.") % item.label}
 	var prepared := {}
 	for candidates in [preferred, donors.filter(func(d): return d not in preferred)]:
 		if candidates.is_empty(): continue
@@ -139,22 +139,22 @@ static func model(root: String, folder: String, archive: String, title: String, 
 						"deterministic_lods": donor.lod_mode == "deterministic",
 						"local_texture": true, "vertex_color": color}
 					if MapperDocument.write_atomic(plan, JSON.stringify(settings)) != OK:
-						return {"error": "Impossible de préparer %s." % item.label}
+						return {"error": MapperI18n.text("Impossible de préparer %s.") % item.label}
 					var baked := Bundle.command(work.path_join("mesh.log"), godot, Bundle.bake_args(root, plan))
-					if baked.code != 0: return {"error": "%s · conversion du GLB refusée. %s" % [item.label, baked.message]}
+					if baked.code != 0: return {"error": MapperI18n.text("%s · conversion du GLB refusée. %s") % [item.label, baked.message]}
 					var report = JSON.parse_string(FileAccess.get_file_as_string(work.path_join("mesh-result.json")))
 					prepared[profile] = report.get("emission_omitted", false) if report is Dictionary else false
 				var overlay := pack_model(work, archive, title, native, converter, donor)
 				if not overlay.is_empty():
 					return {"error": "", "overlay": overlay, "atlas": work.path_join(Bundle.DIFFUSE), "donor": donor,
 						"emission_omitted": prepared[profile]}
-	return {"error": "%s dépasse les ressources compatibles." % item.label}
+	return {"error": MapperI18n.text("%s dépasse les ressources compatibles.") % item.label}
 
 static func extract_donor(output: String, archive: String, title: String, native: String, donor: Dictionary) -> Dictionary:
 	if DirAccess.make_dir_recursive_absolute(output.get_base_dir()) != OK:
-		return {"error": "Impossible de créer le dossier du matériau natif."}
+		return {"error": MapperI18n.text("Impossible de créer le dossier du matériau natif.")}
 	var result := Bundle.command(output.get_basename() + ".log", native, ["extract-prop-donor", archive, title, donor.archive, donor.hash, output])
-	return {"error": "" if result.code == 0 else str(result.message) if not str(result.message).is_empty() else "Extraction du matériau natif impossible."}
+	return {"error": "" if result.code == 0 else str(result.message) if not str(result.message).is_empty() else MapperI18n.text("Extraction du matériau natif impossible.")}
 
 static func convert_lods(work: String, archive: String, title: String, native: String, converter: String, donor: Dictionary, extracted_donor := "") -> String:
 	var setup := work.path_join(donor.name)

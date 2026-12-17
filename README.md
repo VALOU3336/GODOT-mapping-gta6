@@ -2,7 +2,11 @@
 
 Sources de **GTA6 Mapper 3.3.0**, l’éditeur Godot de mappings pour GTA VI. L’éditeur permet de placer des props, de modifier des éléments existants et d’exporter les placements et les ouvertures compatibles vers un dossier.
 
-## Télécharger la version 3.3.0
+## Version portable FR / EN
+
+Télécharge [GTA 6 Mapper v3.3.1](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.3.1). Le nouvel export Windows x64 est un EXE unique. Le bouton **FR / EN** garde le choix pour le prochain lancement. Voir le [guide portable](docs/27_PORTABLE.md) pour préparer la carte à partir de ta propre installation compatible ainsi que la liste des fonctions et composants avancés non livrés avec l’éditeur.
+
+## Télécharger l’ancienne version 3.3.0
 
 - **GTA6 Mapper pour Windows** · Décompresse le ZIP et ouvre **Lancer le Mapper.bat**.
 - **Kit Props Custom pour VODKA** · Décompresse le ZIP entier. Il contient le dossier `bin/`, le guide et un mapping d’exemple à essayer avec ton VODKA d’origine.

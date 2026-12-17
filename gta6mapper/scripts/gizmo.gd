@@ -69,7 +69,7 @@ func _draw() -> void:
 	if not update_handles(): return
 	if mode == "rotate":
 		draw_arc(centre, RING_PIXELS, 0, TAU, 96, COLOURS[2], 3, true)
-		draw_string(ThemeDB.fallback_font, centre + Vector2(70, 0), "Cap", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COLOURS[2])
+		draw_string(ThemeDB.fallback_font, centre + Vector2(70, 0), MapperI18n.text("Cap"), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COLOURS[2])
 		return
 	for i in 3:
 		var end := endpoints[i]
@@ -135,4 +135,3 @@ func delta(mouse: Vector2, snap: float) -> Vector3:
 func angle(mouse: Vector2, snap: float) -> float:
 	var a = rad_to_deg((mouse - drag_centre).angle() - (drag_mouse - drag_centre).angle())
 	return snappedf(a, snap) if snap > 0 else a
-

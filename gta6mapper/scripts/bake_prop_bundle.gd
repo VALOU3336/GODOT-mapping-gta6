@@ -36,12 +36,12 @@ func run() -> void:
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
 		if doc.append_from_file(item.path, state) != OK:
-			error = "%s · GLB illisible" % item.label
+			error = MapperI18n.text("%s · GLB illisible") % item.label
 			break
 		var node := doc.generate_scene(state)
 		if not node is Node3D:
 			if node != null: node.free()
-			error = "%s · scène 3D introuvable" % item.label
+			error = MapperI18n.text("%s · scène 3D introuvable") % item.label
 			break
 		var geometry := {"positions": PackedVector3Array(), "normals": PackedVector3Array(), "uvs": PackedVector2Array(), "indices": PackedInt32Array()}
 		collect(node, Transform3D.IDENTITY, geometry)
@@ -76,7 +76,7 @@ func run() -> void:
 		var mesh := weld(geometry)
 		var full: PackedInt32Array = mesh[Mesh.ARRAY_INDEX]
 		if full.is_empty():
-			error = "%s · aucun triangle de surface valide" % item.label
+			error = MapperI18n.text("%s · aucun triangle de surface valide") % item.label
 			break
 		var boxes: Array
 		if plan.get("refine_collisions", false):
@@ -114,23 +114,23 @@ func run() -> void:
 			var path := output.path_join("lod%d.glb" % i)
 			var triangles := write_lod(path, i, int(plan.get("lod_shift", 0)), int(plan.get("small_lod", -1)), str(plan.get("vertex_color", "")))
 			if triangles < 1:
-				error = "Impossible d’écrire le LOD %d." % i
+				error = MapperI18n.text("Impossible d’écrire le LOD %d.") % i
 				break
 			print("LOD %d · %d triangles" % [i, triangles])
 	if error.is_empty() and (atlas == null or atlas.save_png(output.path_join("props-albedo.png")) != OK):
-		error = "Impossible d’écrire la texture diffuse."
+		error = MapperI18n.text("Impossible d’écrire la texture diffuse.")
 	var requested := 0
 	var lines := PackedStringArray()
 	if error.is_empty():
 		for group in collision_groups: requested += group.size()
 		var slots := int(plan.get("collision_slots", 12))
 		if collision_groups.size() > slots:
-			error = "Impossible de réserver une collision par prop dans la ressource."
+			error = MapperI18n.text("Impossible de réserver une collision par prop dans la ressource.")
 		else:
 			lines = collision_rows(collision_groups, requested, slots)
 	if error.is_empty():
 		if MapperDocument.write_atomic(output.path_join("collisions.txt"), "\n".join(lines)) != OK:
-			error = "Impossible d’écrire les volumes de collision."
+			error = MapperI18n.text("Impossible d’écrire les volumes de collision.")
 	var result := {"error": error, "requested_collisions": requested, "collision_count": lines.size(), "grid_used": grid_used,
 		"preserved_small_meshes": preserved_small_meshes, "emission_omitted": emission_omitted, "packed_textures": texture_tiles.size()}
 	var saved := MapperDocument.write_atomic(output.path_join("mesh-result.json"), JSON.stringify(result))
@@ -164,7 +164,7 @@ func append_solid_texels(geometry: Dictionary) -> void:
 	var previous := atlas.get_size() if atlas != null else Vector2i.ZERO
 	var size := Vector2i(maxi(previous.x, palette.size() * SWATCH), previous.y + SWATCH)
 	if size.x > 4096 or size.y > 4096:
-		error = "Les matériaux opaques du modèle dépassent la taille de texture prise en charge."
+		error = MapperI18n.text("Les matériaux opaques du modèle dépassent la taille de texture prise en charge.")
 		return
 	var viewed := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGBA8)
 	viewed.fill(Color.WHITE)
@@ -174,7 +174,7 @@ func append_solid_texels(geometry: Dictionary) -> void:
 		for i in geometry.uvs.size():
 			var uv: Vector2 = geometry.uvs[i]
 			if not uv.is_finite() or uv.x < 0.0 or uv.y < 0.0 or uv.x > 1.0 or uv.y > 1.0:
-				error = "les coordonnées répétées ne peuvent pas être combinées à une couleur unie"
+				error = MapperI18n.text("les coordonnées répétées ne peuvent pas être combinées à une couleur unie")
 				return
 			geometry.uvs[i] = uv * factors
 		for y in range(previous.y, previous.y + GUTTER):
@@ -197,11 +197,11 @@ func collect(node: Node, xf: Transform3D, geometry: Dictionary) -> void:
 		for i in mesh.get_surface_count():
 			var material := mesh.surface_get_material(i) as StandardMaterial3D
 			if material == null or material.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
-				error = "un matériau opaque est requis"
+				error = MapperI18n.text("un matériau opaque est requis")
 				return
 			var solid := material.albedo_texture == null
 			if (solid and not local_materials) or (not solid and not pack_textures and not material.albedo_color.is_equal_approx(Color.WHITE)):
-				error = "un matériau avec texture diffuse sans teinte est requis pour cette ressource"
+				error = MapperI18n.text("un matériau avec texture diffuse sans teinte est requis pour cette ressource")
 				return
 			if local_materials and material.emission_enabled: emission_omitted = true
 			var image: Image
@@ -220,7 +220,7 @@ func collect(node: Node, xf: Transform3D, geometry: Dictionary) -> void:
 						texture_ids[key] = tile
 						texture_tiles.append(image)
 					elif atlas != null and (atlas.get_size() != image.get_size() or atlas.get_data() != image.get_data()):
-						error = "les surfaces texturées doivent partager la même texture diffuse"
+						error = MapperI18n.text("les surfaces texturées doivent partager la même texture diffuse")
 						return
 				if atlas == null: atlas = image
 			var arrays := mesh.surface_get_arrays(i)
@@ -229,7 +229,7 @@ func collect(node: Node, xf: Transform3D, geometry: Dictionary) -> void:
 			var texcoords = arrays[Mesh.ARRAY_TEX_UV]
 			var indices = arrays[Mesh.ARRAY_INDEX]
 			if mesh.surface_get_primitive_type(i) != Mesh.PRIMITIVE_TRIANGLES or (not solid and (texcoords == null or texcoords.size() != positions.size())):
-				error = "les triangles doivent avoir des coordonnées de texture"
+				error = MapperI18n.text("les triangles doivent avoir des coordonnées de texture")
 				return
 			if indices == null or indices.is_empty(): indices = range(positions.size())
 			if indices.size() % 3 != 0:
@@ -268,7 +268,7 @@ func collect(node: Node, xf: Transform3D, geometry: Dictionary) -> void:
 				for uv in texcoords:
 					var mapped: Vector2 = uv * uv_scale + uv_offset
 					if not mapped.is_finite():
-						error = "une coordonnée de texture du GLB est invalide"
+						error = MapperI18n.text("une coordonnée de texture du GLB est invalide")
 						return
 					geometry.uvs.append(Vector2(mapped.x, 0.5) if image.get_height() == 1 else mapped)
 			for j in range(0, indices.size(), 3):

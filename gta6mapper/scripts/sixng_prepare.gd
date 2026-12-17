@@ -28,9 +28,9 @@ var diagnostic := ""
 static func make_plan(game: String, area: Rect2, collision: bool, navmesh: bool, cache: String) -> Dictionary:
 	var root := cache_root(game, cache)
 	if root.is_empty():
-		return {"error": "Choisis le dossier GTA VI qui contient levels.rpf."}
+		return {"error": MapperI18n.text("Choisis le dossier GTA VI qui contient levels.rpf.")}
 	if navmesh and not FileAccess.file_exists(game.path_join("navmeshes.rpf")):
-		return {"error": "Les surfaces routières nécessitent navmeshes.rpf dans le dossier du jeu."}
+		return {"error": MapperI18n.text("Les surfaces routières nécessitent navmeshes.rpf dans le dossier du jeu.")}
 
 	var bbox := Data.bbox_arg(area)
 	var zone := root.path_join("zones").path_join(bbox.trim_prefix("--bbox=").replace(",", "_"))
@@ -40,9 +40,9 @@ static func make_plan(game: String, area: Rect2, collision: bool, navmesh: bool,
 		types.append("collision")
 	if navmesh:
 		types.append("navmesh")
-	var jobs := [index_step(root, "levels", "Index principal du jeu")]
+	var jobs := [index_step(root, "levels", MapperI18n.text("Index principal du jeu"))]
 	if navmesh:
-		jobs.append(index_step(root, "navmeshes", "Index de la navigation"))
+		jobs.append(index_step(root, "navmeshes", MapperI18n.text("Index de la navigation")))
 	for kind in types:
 		var step: Array = STEPS[kind]
 		var global_layer: bool = kind in ["paths", "interiors"]
@@ -52,7 +52,7 @@ static func make_plan(game: String, area: Rect2, collision: bool, navmesh: bool,
 			args.append(bbox)
 		if kind == "navmesh":
 			args.append("--roads-only")
-		jobs.append({"label": step[0], "args": args, "file": output.path_join(step[1]),
+		jobs.append({"label": MapperI18n.text(step[0]), "args": args, "file": output.path_join(step[1]),
 			"marker": output.path_join("." + kind + ".pret")})
 	return {"game": game, "root": root, "zone": zone, "shared": shared, "types": types, "area": area, "jobs": jobs}
 
@@ -90,9 +90,9 @@ func begin(config: Dictionary, tool: String) -> Dictionary:
 		return {"done": true}
 	executable = tool
 	if not FileAccess.file_exists(executable):
-		return {"error": "Le fichier SixNG est absent du dossier tools/sixng du mappeur."}
+		return {"error": MapperI18n.text("Le fichier SixNG est absent du dossier tools/sixng du mappeur.")}
 	if not acquire_lease(plan.root):
-		return {"error": "Ce cache de préparation est déjà utilisé ou inaccessible. Réessaie dans un instant."}
+		return {"error": MapperI18n.text("Ce cache de préparation est déjà utilisé ou inaccessible. Réessaie dans un instant.")}
 	queue = pending_steps(plan)
 	if queue.is_empty():
 		release_lease()
@@ -109,7 +109,7 @@ func launch_step() -> Dictionary:
 	args.append_array(step.args)
 	child = OS.execute_with_pipe(executable, args)
 	if child.is_empty():
-		return fail("Impossible de démarrer SixNG.")
+		return fail(MapperI18n.text("Impossible de démarrer SixNG."))
 	return progress()
 
 func poll() -> Dictionary:
@@ -132,11 +132,11 @@ func poll() -> Dictionary:
 	if code != 0 or not result is Dictionary or not result.get("ok", false):
 		var message: String = str(result.get("error", "")) if result is Dictionary else ""
 		diagnostic = message if not message.is_empty() else (errors if not errors.is_empty() else output)
-		return fail("La préparation a échoué à l’étape « %s »." % step.label)
+		return fail(MapperI18n.text("La préparation a échoué à l’étape « %s ».") % step.label)
 	if not FileAccess.file_exists(step.file):
-		return fail("SixNG n’a pas produit le fichier attendu pour « %s »." % step.label)
+		return fail(MapperI18n.text("SixNG n’a pas produit le fichier attendu pour « %s ».") % step.label)
 	if not step.marker.is_empty() and Doc.write_atomic(step.marker, "ok") != OK:
-		return fail("Impossible d’enregistrer la préparation dans le cache du mappeur.")
+		return fail(MapperI18n.text("Impossible d’enregistrer la préparation dans le cache du mappeur."))
 	completed += 1
 	if completed < queue.size():
 		return launch_step()

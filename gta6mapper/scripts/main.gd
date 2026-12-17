@@ -98,6 +98,8 @@ var map_result_path := ""
 var measure_mode := false
 var measure_first = null
 var startup_restore: AcceptDialog
+var initial_language_screen: CanvasLayer
+var initial_language_error: Label
 var facade_worker: Thread
 var sixng: SixNGPanel
 
@@ -108,6 +110,69 @@ static func v2g(v: Vector3) -> Array:
 	return [v.x, -v.z, v.y]
 
 func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	var automation := "--test-mode" in args or "--verify-build" in args or "--verify-detail-build" in args
+	var onboarding_test := "--verify-portable" in args and OS.get_environment("GTA6_MAPPER_SMOKE") == "1" \
+		and ("--first-run-en" in args or "--first-run-fr" in args or "--expect-chooser" in args)
+	if MapperI18n.saved_locale().is_empty() and (onboarding_test or (DisplayServer.get_name() != "headless" and not automation)):
+		show_initial_language()
+		if onboarding_test: verify_initial_language.call_deferred()
+		return
+	start_editor()
+
+func show_initial_language() -> void:
+	initial_language_screen = CanvasLayer.new()
+	add_child(initial_language_screen)
+	var surface := ColorRect.new()
+	surface.color = Color("#17191e")
+	surface.theme = make_theme()
+	initial_language_screen.add_child(surface)
+	surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var center := CenterContainer.new()
+	surface.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var card := PanelContainer.new()
+	card.custom_minimum_size.x = 480
+	card.add_theme_stylebox_override("panel", style(Color("#242935"), 25))
+	center.add_child(card)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 16)
+	card.add_child(stack)
+
+	var title := label("Choose your language", stack)
+	title.name = "LanguageQuestion"
+	title.add_theme_font_size_override("font_size", 28)
+	label("You can change it later in the Mapper.", stack, true)
+	var options := row(stack)
+	for choice in [["en", "English"], ["fr", "Français"]]:
+		var value: String = choice[0]
+		var option := button(choice[1], options, accept_initial_language.bind(value))
+		option.name = "ChooseEnglish" if value == "en" else "ChooseFrench"
+		option.focus_mode = Control.FOCUS_ALL
+		option.custom_minimum_size.y = 42
+		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	initial_language_error = label("", stack)
+	initial_language_error.modulate = Color("#ffb3af")
+	initial_language_error.hide()
+
+func accept_initial_language(value: String) -> void:
+	if initial_language_screen == null: return
+	if MapperI18n.save_locale(value) != OK:
+		initial_language_error.text = "Could not save your language. Please try again."
+		initial_language_error.show()
+		return
+	initial_language_screen.hide()
+	initial_language_screen.queue_free()
+	initial_language_screen = null
+	initial_language_error = null
+	MapperI18n.apply_locale(value)
+	start_editor(true)
+
+func start_editor(first_start := false) -> void:
+	MapperI18n.setup()
+	if MapperPortable.enabled(): OS.set_environment("GTA6_MAPPER_ENGINE", OS.get_executable_path())
+	var portable_error := MapperPortable.prepare()
 	get_tree().auto_accept_quit = false
 	cat.load_from("res://data/catalogue_full.json")
 	assets = Assets.new()
@@ -125,15 +190,22 @@ func _ready() -> void:
 	var auto = MapperPaths.cache() + "/autosave.json"
 	if FileAccess.file_exists(auto) and "--test-mode" not in OS.get_cmdline_user_args():
 		startup_restore = AcceptDialog.new()
-		startup_restore.title = "Reprendre le travail"
-		startup_restore.dialog_text = "Une sauvegarde automatique est disponible."
-		startup_restore.get_ok_button().text = "Reprendre"
-		startup_restore.add_cancel_button("Projet vide")
+		startup_restore.title = MapperI18n.text("Reprendre le travail")
+		startup_restore.dialog_text = MapperI18n.text("Une sauvegarde automatique est disponible.")
+		startup_restore.get_ok_button().text = MapperI18n.text("Reprendre")
+		startup_restore.add_cancel_button(MapperI18n.text("Projet vide"))
 		startup_restore.confirmed.connect(func(): open_file(auto))
 		add_child(startup_restore)
 		startup_restore.popup_centered()
-	status("Prêt · carte réelle chargée par secteurs · clic droit pour naviguer")
-	if "--verify-detail-build" in OS.get_cmdline_user_args(): call_deferred("verify_detail_build")
+	elif first_start and MapperPaths.game().is_empty():
+		settings_dialog()
+	status(MapperI18n.text("Prêt · carte réelle chargée par secteurs · clic droit pour naviguer") if world.ready_manifest else MapperI18n.text("Prêt · choisis ton dossier de jeu dans Outils → Paramètres, puis prépare la carte."))
+	if portable_error != OK:
+		status(MapperI18n.text("Des composants internes n’ont pas pu être préparés. Consulte les diagnostics."))
+		push_error("Portable payload: " + error_string(portable_error))
+	if "--verify-portable" in OS.get_cmdline_user_args() and OS.get_environment("GTA6_MAPPER_SMOKE") == "1":
+		verify_portable.call_deferred(portable_error)
+	elif "--verify-detail-build" in OS.get_cmdline_user_args(): call_deferred("verify_detail_build")
 	elif "--verify-build" in OS.get_cmdline_user_args(): call_deferred("verify_build")
 
 func style(bg: Color, margin := 8) -> StyleBoxFlat:
@@ -243,41 +315,44 @@ func build_ui() -> void:
 	ui.add_child(base)
 	var header = row(base)
 	header.custom_minimum_size.y = 44
-	title_label = label("  GTA6 Mapper %s  /  Nouveau projet" % ProjectSettings.get_setting("application/config/version"), header)
+	title_label = label(MapperI18n.text("  GTA6 Mapper %s  /  Nouveau projet") % ProjectSettings.get_setting("application/config/version"), header)
 	title_label.add_theme_font_size_override("font_size", 17)
 	title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	menu(header, "Projet", ["Nouveau", "Ouvrir…", "Enregistrer", "Enregistrer sous…", "Importer placements…", "Exporter vers le jeu", "Reprendre l’autosauvegarde", "Exporter vers un dossier…"], project_action)
-	menu(header, "Édition", ["Annuler", "Rétablir", "Tout sélectionner", "Dupliquer", "Supprimer", "Aligner X", "Aligner Y", "Aligner Z", "Créer une rangée…"], edit_action)
-	menu(header, "Vue", ["Cadrer la sélection", "Vue de dessus", "Perspective", "Zone de test", "Vue d’ensemble", "Aller aux coordonnées…", "Ajouter un repère", "Repères…"], view_action)
-	menu(header, "Monde", ["Objets ajoutés", "Sélection du monde", "Édition géométrique", "Modifications du monde…", "Calques du monde…", "Comparer avec l’original", "Ajouter un bloc intérieur…"], world_tools.action)
-	menu(header, "Outils", ["Exemple validé", "Préparer la carte", "Paramètres…", "Diagnostics du jeu", "Mesurer une distance", "Aide et raccourcis", "Préparer le détail autour de la caméra", "SixNG : préparer une zone…"], tools_action)
-	button("Enregistrer", header, save_project, "Ctrl+S")
-	button("Exporter jeu", header, export_game)
+	menu(header, MapperI18n.text("Projet"), [MapperI18n.text("Nouveau"), MapperI18n.text("Ouvrir…"), MapperI18n.text("Enregistrer"), MapperI18n.text("Enregistrer sous…"), MapperI18n.text("Importer placements…"), MapperI18n.text("Exporter vers le jeu"), MapperI18n.text("Reprendre l’autosauvegarde"), MapperI18n.text("Exporter vers un dossier…")], project_action)
+	menu(header, MapperI18n.text("Édition"), [MapperI18n.text("Annuler la dernière modification"), MapperI18n.text("Rétablir"), MapperI18n.text("Tout sélectionner"), MapperI18n.text("Dupliquer"), MapperI18n.text("Supprimer"), MapperI18n.text("Aligner X"), MapperI18n.text("Aligner Y"), MapperI18n.text("Aligner Z"), MapperI18n.text("Créer une rangée…")], edit_action)
+	menu(header, MapperI18n.text("Vue"), [MapperI18n.text("Cadrer la sélection"), MapperI18n.text("Vue de dessus"), "Perspective", MapperI18n.text("Zone de test"), MapperI18n.text("Vue d’ensemble"), MapperI18n.text("Aller aux coordonnées…"), MapperI18n.text("Ajouter un repère"), MapperI18n.text("Repères…")], view_action)
+	menu(header, MapperI18n.text("Monde"), [MapperI18n.text("Objets ajoutés"), MapperI18n.text("Sélection du monde"), MapperI18n.text("Édition géométrique"), MapperI18n.text("Modifications du monde…"), MapperI18n.text("Calques du monde…"), MapperI18n.text("Comparer avec l’original"), MapperI18n.text("Ajouter un bloc intérieur…")], world_tools.action)
+	menu(header, MapperI18n.text("Outils"), [MapperI18n.text("Exemple validé"), MapperI18n.text("Préparer la carte"), MapperI18n.text("Paramètres…"), MapperI18n.text("Diagnostics du jeu"), MapperI18n.text("Mesurer une distance"), MapperI18n.text("Aide et raccourcis"), MapperI18n.text("Préparer le détail autour de la caméra"), MapperI18n.text("SixNG : préparer une zone…")], tools_action)
+	button("FR / EN", header, language_dialog, MapperI18n.text("Langue / Language"))
+	if MapperPortable.enabled():
+		button("↗", header, func(): OS.shell_open(MapperPaths.root()), MapperI18n.text("Ouvrir les fichiers du Mapper"))
+	button(MapperI18n.text("Enregistrer"), header, save_project, "Ctrl+S")
+	button(MapperI18n.text("Exporter jeu"), header, export_game)
 	var bar = row(base)
 	bar.custom_minimum_size.y = 38
-	mode_move = button("Déplacer", bar, func(): set_mode("move"), "W hors navigation · carrés X/Y/Z pour un déplacement fin sans accrochage")
+	mode_move = button(MapperI18n.text("Déplacer"), bar, func(): set_mode("move"), MapperI18n.text("W hors navigation · carrés X/Y/Z pour un déplacement fin sans accrochage"))
 	mode_move.toggle_mode = true
 	mode_move.button_pressed = true
-	mode_rotate = button("Rotation", bar, func(): set_mode("rotate"), "R · glisser l’anneau ou régler le cap")
+	mode_rotate = button(MapperI18n.text("Rotation"), bar, func(): set_mode("rotate"), MapperI18n.text("R · glisser l’anneau ou régler le cap"))
 	mode_rotate.toggle_mode = true
-	button("Cadrer", bar, focus_selection, "F")
-	button("Dupliquer", bar, duplicate_selection, "Ctrl+D")
-	button("Sol", bar, ground_selection, "Projection sur la géométrie visible")
+	button(MapperI18n.text("Cadrer"), bar, focus_selection, "F")
+	button(MapperI18n.text("Dupliquer"), bar, duplicate_selection, "Ctrl+D")
+	button(MapperI18n.text("Sol"), bar, ground_selection, MapperI18n.text("Projection sur la géométrie visible"))
 	snap_check = CheckBox.new()
-	snap_check.text = "Accrochage"
+	snap_check.text = MapperI18n.text("Accrochage")
 	snap_check.button_pressed = true
 	bar.add_child(snap_check)
 	snap_size = spin(bar, 1, 0.01, 100, 0.25)
 	snap_size.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	snap_size.suffix = "m"
 	grid_check = CheckBox.new()
-	grid_check.text = "Grille"
+	grid_check.text = MapperI18n.text("Grille")
 	grid_check.button_pressed = true
 	bar.add_child(grid_check)
 	var spacer = Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(spacer)
-	label("Vitesse", bar, true)
+	label(MapperI18n.text("Vitesse"), bar, true)
 	speed_spin = spin(bar, 60, 0.5, 4000, 0.5)
 	speed_spin.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	speed_spin.suffix = "m/s"
@@ -297,11 +372,11 @@ func build_ui() -> void:
 	centre.custom_minimum_size.x = 400
 	middle_right.add_child(centre)
 	var view_bar = row(centre)
-	view_label = label("Perspective · coordonnées du jeu en mètres", view_bar, true)
+	view_label = label(MapperI18n.text("Perspective · coordonnées du jeu en mètres"), view_bar, true)
 	view_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button("Détail ici", view_bar, prepare_region, "Préparer bâtiments, routes et mobilier autour de la caméra")
-	button("Dessus", view_bar, top_view)
-	button("Aller à…", view_bar, teleport_dialog)
+	button(MapperI18n.text("Détail ici"), view_bar, prepare_region, MapperI18n.text("Préparer bâtiments, routes et mobilier autour de la caméra"))
+	button(MapperI18n.text("Dessus"), view_bar, top_view)
+	button(MapperI18n.text("Aller à…"), view_bar, teleport_dialog)
 	var frame = Control.new()
 	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	centre.add_child(frame)
@@ -317,17 +392,17 @@ func build_ui() -> void:
 	canvas.gui_input.connect(canvas_input)
 	gizmo = Gizmo.new()
 	frame.add_child(gizmo)
-	var nav_hint = label("Clic droit + ZQSD/WASD : voler  ·  Molette : avancer/reculer  ·  Ctrl+molette : pas fin  ·  Alt+clic : orbite  ·  F : cadrer", centre, true)
+	var nav_hint = label(MapperI18n.text("Clic droit + ZQSD/WASD : voler  ·  Molette : avancer/reculer  ·  Ctrl+molette : pas fin  ·  Alt+clic : orbite  ·  F : cadrer"), centre, true)
 	nav_hint.add_theme_font_size_override("font_size", 12)
 	nav_hint.clip_text = true
-	map_label = label("Chargement de la carte…", centre, true)
+	map_label = label(MapperI18n.text("Chargement de la carte…"), centre, true)
 	var right = panel(middle_right, 280)
 	var props_panel := VBoxContainer.new()
 	props_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_child(props_panel)
 	build_inspector_ui(props_panel)
 	world_tools.build(right, props_panel)
-	status_label = label("Prêt", base)
+	status_label = label(MapperI18n.text("Prêt"), base)
 	status_label.custom_minimum_size.y = 24
 	status_label.clip_text = true
 	metrics_label = label("", base, true)
@@ -349,25 +424,25 @@ func menu(parent: Node, text: String, items: Array, action: Callable) -> void:
 
 func build_catalogue_ui(left: VBoxContainer) -> void:
 	var heading := row(left)
-	var title := label("Catalogue des modèles", heading)
+	var title := label(MapperI18n.text("Catalogue des modèles"), heading)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button("Importer GLB…", heading, import_custom_prop, "Ajoute un prop statique à la bibliothèque du Mapper")
+	button(MapperI18n.text("Importer GLB…"), heading, import_custom_prop, MapperI18n.text("Ajoute un prop statique à la bibliothèque du Mapper"))
 	search = LineEdit.new()
-	search.placeholder_text = "Nom, barrière, voiture, arbre…"
+	search.placeholder_text = MapperI18n.text("Nom, barrière, voiture, arbre…")
 	search.text_changed.connect(func(_s): page = 0; if search_timer != null: search_timer.start())
 	left.add_child(search)
 	categories = OptionButton.new()
-	categories.add_item("Toutes les catégories")
-	for g in cat.groups: categories.add_item(str(g.title))
+	categories.add_item(MapperI18n.text("Toutes les catégories"))
+	for g in cat.groups: categories.add_item(MapperI18n.group(str(g.title)))
 	categories.item_selected.connect(func(_i): page = 0; refresh_catalogue())
 	left.add_child(categories)
 	filter = OptionButton.new()
-	for item in ["Aperçus disponibles", "Tous les modèles", "Favoris", "Vérifiés en jeu"]: filter.add_item(item)
+	for item in [MapperI18n.text("Aperçus disponibles"), MapperI18n.text("Tous les modèles"), MapperI18n.text("Favoris"), MapperI18n.text("Vérifiés en jeu")]: filter.add_item(item)
 	filter.item_selected.connect(func(_i): page = 0; refresh_catalogue())
 	left.add_child(filter)
 	catalogue_count = label("", left, true)
-	catalogue_prepare = button("Préparer le catalogue 3D", left, toggle_catalogue_preparation,
-		"Prépare les modèles 3D et leurs miniatures dans la liste. La préparation peut être interrompue et reprise.")
+	catalogue_prepare = button(MapperI18n.text("Préparer le catalogue 3D"), left, toggle_catalogue_preparation,
+		MapperI18n.text("Prépare les modèles 3D et leurs miniatures dans la liste. La préparation peut être interrompue et reprise."))
 	catalogue_preparation = label("", left, true)
 	catalogue_preparation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	catalogue_preparation.hide()
@@ -381,10 +456,10 @@ func build_catalogue_ui(left: VBoxContainer) -> void:
 	catalogue.item_activated.connect(func(_i): start_place())
 	left.add_child(catalogue)
 	var pages = row(left)
-	button("Précédent", pages, func(): page = maxi(page - 1, 0); render_catalogue())
-	button("Suivant", pages, func(): if (page + 1) * PAGE_SIZE < results.size(): page += 1; render_catalogue())
-	button("Favori", pages, favourite_selected)
-	preview_title = label("Aperçu du modèle", left)
+	button(MapperI18n.text("Précédent"), pages, func(): page = maxi(page - 1, 0); render_catalogue())
+	button(MapperI18n.text("Suivant"), pages, func(): if (page + 1) * PAGE_SIZE < results.size(): page += 1; render_catalogue())
+	button(MapperI18n.text("Favori"), pages, favourite_selected)
+	preview_title = label(MapperI18n.text("Aperçu du modèle"), left)
 	preview_title.clip_text = true
 	var pc = SubViewportContainer.new()
 	pc.stretch = true
@@ -396,16 +471,16 @@ func build_catalogue_ui(left: VBoxContainer) -> void:
 	preview_cam = Studio.setup(preview_view)
 	preview_holder = Node3D.new()
 	preview_view.add_child(preview_holder)
-	preview_info = label("Sélectionnez un modèle pour voir sa géométrie.", left, true)
+	preview_info = label(MapperI18n.text("Sélectionnez un modèle pour voir sa géométrie."), left, true)
 	preview_info.autowrap_mode = TextServer.AUTOWRAP_WORD
 	preview_info.custom_minimum_size.y = 52
-	place_button = button("Placer dans la vue 3D", left, start_place, "Double-clic dans le catalogue puis clic dans la carte")
+	place_button = button(MapperI18n.text("Placer dans la vue 3D"), left, start_place, MapperI18n.text("Double-clic dans le catalogue puis clic dans la carte"))
 	place_button.disabled = true
 
 func build_inspector_ui(right: VBoxContainer) -> void:
-	label("Objets du projet", right)
+	label(MapperI18n.text("Objets du projet"), right)
 	scene_filter = LineEdit.new()
-	scene_filter.placeholder_text = "Filtrer la scène…"
+	scene_filter.placeholder_text = MapperI18n.text("Filtrer la scène…")
 	scene_filter.text_changed.connect(func(_s): refresh_scene_list())
 	right.add_child(scene_filter)
 	scene_list = ItemList.new()
@@ -416,9 +491,9 @@ func build_inspector_ui(right: VBoxContainer) -> void:
 	scene_list.item_activated.connect(func(_i): focus_selection())
 	right.add_child(scene_list)
 	var actions = row(right)
-	button("Tout", actions, select_all)
-	button("Supprimer", actions, delete_selection)
-	button("Annuler", actions, undo)
+	button(MapperI18n.text("Tout"), actions, select_all)
+	button(MapperI18n.text("Supprimer"), actions, delete_selection)
+	button(MapperI18n.text("Annuler"), actions, undo)
 	var scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.custom_minimum_size.y = 260
@@ -426,64 +501,64 @@ func build_inspector_ui(right: VBoxContainer) -> void:
 	inspector = VBoxContainer.new()
 	inspector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(inspector)
-	property_title = label("Aucune sélection", inspector)
+	property_title = label(MapperI18n.text("Aucune sélection"), inspector)
 	property_title.autowrap_mode = TextServer.AUTOWRAP_WORD
-	duplicate_prop_button = button("Dupliquer", inspector, duplicate_selection, "Ctrl+D · crée une copie à côté")
+	duplicate_prop_button = button(MapperI18n.text("Dupliquer"), inspector, duplicate_selection, MapperI18n.text("Ctrl+D · crée une copie à côté"))
 	build_size_controls()
 	var pg = GridContainer.new()
 	pg.columns = 2
 	inspector.add_child(pg)
 	for i in 4:
-		label(["X", "Y", "Z · hauteur", "Cap · degrés"][i], pg)
+		label(["X", "Y", MapperI18n.text("Z · hauteur"), MapperI18n.text("Cap · degrés")][i], pg)
 		var s = spin(pg, 0, -100000, 100000, 0.01)
 		s.value_changed.connect(property_changed.bind(i))
 		fields.append(s)
-	label("Calque", inspector, true)
+	label(MapperI18n.text("Calque"), inspector, true)
 	layer_edit = LineEdit.new()
 	layer_edit.text_submitted.connect(set_layer)
 	inspector.add_child(layer_edit)
 	type_opt = OptionButton.new()
-	for t in ["Objet", "Véhicule", "Personnage · export indisponible"]: type_opt.add_item(t)
+	for t in [MapperI18n.text("Objet"), MapperI18n.text("Véhicule"), MapperI18n.text("Personnage · export indisponible")]: type_opt.add_item(t)
 	type_opt.item_selected.connect(change_type)
 	inspector.add_child(type_opt)
 	lock_check = CheckBox.new()
-	lock_check.text = "Verrouillé dans l’éditeur"
+	lock_check.text = MapperI18n.text("Verrouillé dans l’éditeur")
 	lock_check.toggled.connect(toggle_flag.bind("locked"))
 	inspector.add_child(lock_check)
 	hide_check = CheckBox.new()
-	hide_check.text = "Masqué dans l’éditeur"
+	hide_check.text = MapperI18n.text("Masqué dans l’éditeur")
 	hide_check.toggled.connect(toggle_flag.bind("hidden"))
 	inspector.add_child(hide_check)
 	export_check = CheckBox.new()
-	export_check.text = "Inclure dans l’export jeu"
+	export_check.text = MapperI18n.text("Inclure dans l’export jeu")
 	export_check.toggled.connect(toggle_flag.bind("enabled"))
 	inspector.add_child(export_check)
-	button("Plaquer sur la carte", inspector, ground_selection)
+	button(MapperI18n.text("Plaquer sur la carte"), inspector, ground_selection)
 
 func build_size_controls() -> void:
 	size_panel = VBoxContainer.new()
 	inspector.add_child(size_panel)
 	size_panel.add_child(HSeparator.new())
-	label("Taille du prop", size_panel)
+	label(MapperI18n.text("Taille du prop"), size_panel)
 	var controls := row(size_panel)
 	size_input = spin(controls, 100, Doc.MIN_SIZE_FACTOR * 100, Doc.MAX_SIZE_FACTOR * 100, 1)
 	size_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_input.suffix = "%"
-	size_input.tooltip_text = "Échelle uniforme sur les trois axes, autour du point de placement"
+	size_input.tooltip_text = MapperI18n.text("Échelle uniforme sur les trois axes, autour du point de placement")
 	size_input.value_changed.connect(change_prop_size)
-	size_reset = button("Réinitialiser", controls, func(): change_prop_size(100), "Rétablit la taille du modèle d’origine")
+	size_reset = button(MapperI18n.text("Réinitialiser"), controls, func(): change_prop_size(100), MapperI18n.text("Rétablit la taille du modèle d’origine"))
 	size_dimensions = label("", size_panel, true)
 	prop_collision_check = CheckBox.new()
-	prop_collision_check.text = "Collision en jeu"
-	prop_collision_check.tooltip_text = "Désactive la collision pour un objet purement décoratif."
+	prop_collision_check.text = MapperI18n.text("Collision en jeu")
+	prop_collision_check.tooltip_text = MapperI18n.text("Désactive la collision pour un objet purement décoratif.")
 	prop_collision_check.toggled.connect(change_prop_game_flag.bind("prop_collision", true))
 	size_panel.add_child(prop_collision_check)
 	prop_damageable_check = CheckBox.new()
-	prop_damageable_check.text = "Destructible en jeu"
-	prop_damageable_check.tooltip_text = "Quand sa santé tombe à zéro, le prop disparaît pour le reste de la session."
+	prop_damageable_check.text = MapperI18n.text("Destructible en jeu")
+	prop_damageable_check.tooltip_text = MapperI18n.text("Quand sa santé tombe à zéro, le prop disparaît pour le reste de la session.")
 	prop_damageable_check.toggled.connect(change_prop_game_flag.bind("prop_damageable", false))
 	size_panel.add_child(prop_damageable_check)
-	size_trial = button("Tester en jeu", size_panel, start_prop_trial, "Prépare le maillage et la collision de la caisse puis lance le port VODKA installé")
+	size_trial = button(MapperI18n.text("Tester en jeu"), size_panel, start_prop_trial, MapperI18n.text("Prépare le maillage et la collision de la caisse puis lance le port VODKA installé"))
 	size_panel.hide()
 
 func register_custom_props() -> void:
@@ -494,21 +569,21 @@ func register_custom_props() -> void:
 func import_custom_prop() -> void:
 	cam.stop()
 	var dialog := FileDialog.new()
-	dialog.title = "Importer un prop personnalisé"
+	dialog.title = MapperI18n.text("Importer un prop personnalisé")
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_FILE
 	dialog.use_native_dialog = true
-	dialog.filters = PackedStringArray(["*.glb ; Modèle glTF binaire"])
+	dialog.filters = PackedStringArray([MapperI18n.text("*.glb ; Modèle glTF binaire")])
 	dialog.file_selected.connect(func(path: String):
 		var result := CustomProps.import_file(path)
 		if result.has("error"):
-			show_export_result("Import GLB refusé", result.error)
+			show_export_result(MapperI18n.text("Import GLB refusé"), result.error)
 		else:
 			register_custom_props()
-			if categories.item_count < cat.groups.size() + 1: categories.add_item(CustomProps.GROUP)
+			if categories.item_count < cat.groups.size() + 1: categories.add_item(MapperI18n.group(CustomProps.GROUP))
 			select_catalogue_model(result.model)
-			status("Prop importé dans sa pose d’origine · animations ignorées." if result.static_pose
-				else "Prop importé · place-le dans la vue 3D pour régler sa taille.")
+			status(MapperI18n.text("Prop importé dans sa pose d’origine · animations ignorées.") if result.static_pose
+				else MapperI18n.text("Prop importé · place-le dans la vue 3D pour régler sa taille."))
 		dialog.queue_free()
 	)
 	dialog.canceled.connect(dialog.queue_free)
@@ -652,19 +727,19 @@ func toggle_catalogue_preparation() -> void:
 func update_catalogue_preparation(progress: Dictionary) -> void:
 	var state := str(progress.get("state", "running"))
 	var running := state in ["running", "stopping"]
-	catalogue_prepare.text = "Arrêter la préparation" if running else "Préparer le catalogue 3D"
+	catalogue_prepare.text = MapperI18n.text("Arrêter la préparation") if running else MapperI18n.text("Préparer le catalogue 3D")
 	catalogue_prepare.disabled = state == "stopping"
 	catalogue_preparation.show()
 	var ready_count := int(progress.get("ready", 0))
 	var info := "%d / %d · %d %s" % [progress.get("done", 0), progress.get("total", 0),
-		ready_count, "prêt" if ready_count == 1 else "prêts"]
+		ready_count, MapperI18n.text("prêt") if ready_count == 1 else MapperI18n.text("prêts")]
 	var failures := int(progress.get("failed", 0))
-	if failures > 0: info += " · %d %s" % [failures, "indisponible" if failures == 1 else "indisponibles"]
+	if failures > 0: info += " · %d %s" % [failures, MapperI18n.text("indisponible") if failures == 1 else MapperI18n.text("indisponibles")]
 	match state:
-		"stopping": catalogue_preparation.text = "Arrêt après la conversion en cours…"
-		"stopped": catalogue_preparation.text = "Préparation interrompue · " + info
-		"complete": catalogue_preparation.text = "Préparation terminée · " + info
-		"error": catalogue_preparation.text = str(progress.get("detail", "Échec de la préparation"))
+		"stopping": catalogue_preparation.text = MapperI18n.text("Arrêt après la conversion en cours…")
+		"stopped": catalogue_preparation.text = MapperI18n.text("Préparation interrompue · ") + info
+		"complete": catalogue_preparation.text = MapperI18n.text("Préparation terminée · ") + info
+		"error": catalogue_preparation.text = str(progress.get("detail", MapperI18n.text("Échec de la préparation")))
 		_: catalogue_preparation.text = info
 	catalogue_preparation.tooltip_text = str(progress.get("log", ""))
 	if not running: refresh_catalogue()
@@ -681,12 +756,12 @@ func render_catalogue() -> void:
 		var prefix = "★ " if m.name in cat.favourites else ""
 		var icon: Texture2D = displayed_icons.get(m.name)
 		if icon == null: icon = catalogue_icon(m.name)
-		catalogue.add_item(prefix + str(m.label if m.get("custom", false) else m.name), icon)
+		catalogue.add_item(prefix + str(MapperI18n.text(m.label) if m.name == CustomProps.SAMPLE else (m.label if m.get("custom", false) else m.name)), icon)
 		var idx = catalogue.item_count - 1
 		catalogue.set_item_metadata(idx, m.name)
-		catalogue.set_item_tooltip(idx, "%s\n%s · %s\n%s" % [m.name, m.group, m.type, "Aperçu local disponible" if assets.index.has(m.name) else "Préparation automatique à la sélection"])
+		catalogue.set_item_tooltip(idx, "%s\n%s · %s\n%s" % [m.name, MapperI18n.group(m.group), MapperI18n.model_type(m.type), MapperI18n.text("Aperçu local disponible") if assets.index.has(m.name) else MapperI18n.text("Préparation automatique à la sélection")])
 		if m.name == chosen: catalogue.select(idx)
-	catalogue_count.text = "%d modèles · page %d / %d" % [results.size(), page + 1, maxi(1, ceili(results.size() / float(PAGE_SIZE)))]
+	catalogue_count.text = MapperI18n.text("%d modèles · page %d / %d") % [results.size(), page + 1, maxi(1, ceili(results.size() / float(PAGE_SIZE)))]
 
 func catalogue_icon(model: String) -> Texture2D:
 	var path := assets.thumbnail_path(model)
@@ -737,17 +812,17 @@ func show_preview() -> void:
 	preview_title.text = chosen
 	if chosen.is_empty(): return
 	var meta = cat.by_name[chosen]
-	if meta.get("custom", false): preview_title.text = meta.label
+	if meta.get("custom", false): preview_title.text = MapperI18n.text(meta.label) if chosen == CustomProps.SAMPLE else meta.label
 	var node = assets.instance(chosen)
 	if node == null:
-		var loading := "Chargement de l’aperçu…" if assets.index.has(chosen) else "Préparation de la géométrie…"
-		preview_info.text = str(assets.failures.get(chosen, loading + "\n" + str(meta.group)))
+		var loading := MapperI18n.text("Chargement de l’aperçu…") if assets.index.has(chosen) else MapperI18n.text("Préparation de la géométrie…")
+		preview_info.text = str(assets.failures.get(chosen, loading + "\n" + MapperI18n.group(str(meta.group))))
 		return
 	var box: AABB = assets.bounds.get(chosen, AABB(Vector3.ZERO, Vector3.ONE))
 	preview_holder.add_child(node)
 	preview_view.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	Studio.frame_model(preview_cam, node, box)
-	preview_info.text = "%.2f × %.2f × %.2f m · %s\n%s" % [box.size.x, box.size.z, box.size.y, meta.type, meta.group]
+	preview_info.text = "%.2f × %.2f × %.2f m · %s\n%s" % [box.size.x, box.size.z, box.size.y, MapperI18n.model_type(meta.type), MapperI18n.group(meta.group)]
 
 func _model_ready(model: String) -> void:
 	if live_world != null:
@@ -779,7 +854,7 @@ func start_place() -> void:
 	measure_mode = false
 	refresh_ghost()
 	canvas.grab_focus()
-	status("Placement : clic sur la carte · Échap pour terminer · Maj+clic pour répéter")
+	status(MapperI18n.text("Placement : clic sur la carte · Échap pour terminer · Maj+clic pour répéter"))
 
 func prepare_block(size: Vector3, caption: String) -> void:
 	if world_tools.mode != 0: world_tools.set_mode(0)
@@ -790,7 +865,7 @@ func prepare_block(size: Vector3, caption: String) -> void:
 	measure_mode = false
 	refresh_ghost()
 	canvas.grab_focus()
-	status("Bloc intérieur prêt. Cliquez dans la vue pour le placer · Maj+clic pour répéter")
+	status(MapperI18n.text("Bloc intérieur prêt. Cliquez dans la vue pour le placer · Maj+clic pour répéter"))
 
 func block_visual(size: Vector3) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
@@ -920,8 +995,8 @@ func refresh_selection() -> void:
 	var o = doc.get_object(str(doc.selection[0])) if single else {}
 	var meta: Dictionary = cat.by_name.get(o.get("model", ""), {})
 	var custom := bool(meta.get("custom", false))
-	property_title.text = str(o.get("model", "%d objets sélectionnés" % doc.selection.size()))
-	if custom: property_title.text = meta.label
+	property_title.text = str(o.get("model", MapperI18n.text("%d objets sélectionnés") % doc.selection.size()))
+	if custom: property_title.text = MapperI18n.text(meta.label) if o.get("model") == CustomProps.SAMPLE else meta.label
 	duplicate_prop_button.disabled = doc.selection.is_empty()
 	for i in fields.size():
 		fields[i].editable = single and not o.get("locked", false)
@@ -963,12 +1038,12 @@ func refresh_prop_size(item: Dictionary) -> void:
 	prop_collision_check.disabled = item.locked
 	prop_damageable_check.disabled = item.locked
 	var size: Vector3 = object_bounds(item).size * factor
-	size_dimensions.text = "%.2f × %.2f × %.2f m  ·  L × P × H" % [size.x, size.z, size.y] if assets.bounds.has(item.model) else "Mesure du modèle en cours…"
+	size_dimensions.text = MapperI18n.text("%.2f × %.2f × %.2f m  ·  L × P × H") % [size.x, size.z, size.y] if assets.bounds.has(item.model) else MapperI18n.text("Mesure du modèle en cours…")
 	size_trial.visible = item.model == CustomProps.SAMPLE
 	var available := CustomProps.trial_available(MapperPaths.root())
 	size_trial.disabled = not available or not prop_trial.is_empty() or item.has("visual_basis")
-	size_trial.tooltip_text = "Lance VODKA avec la caisse et sa collision à cette taille" if available else "Un bac d’essai Kenney local et VODKA sont requis"
-	if not size_trial.visible: size_dimensions.text += "\nAperçu éditeur · ressource de jeu à préparer"
+	size_trial.tooltip_text = MapperI18n.text("Lance VODKA avec la caisse et sa collision à cette taille") if available else MapperI18n.text("Un bac d’essai Kenney local et VODKA sont requis")
+	if not size_trial.visible: size_dimensions.text += MapperI18n.text("\nAperçu éditeur · ressource de jeu à préparer")
 
 func change_prop_size(percent: float) -> void:
 	if sync_lock or doc.selection.size() != 1: return
@@ -995,11 +1070,11 @@ func start_prop_trial() -> void:
 	if item.get("model") != CustomProps.SAMPLE or item.has("visual_basis"): return
 	var started := CustomProps.launch_trial(MapperPaths.root(), MapperPaths.game(), item)
 	if started.has("error"):
-		show_export_result("Essai Kenney indisponible", started.error)
+		show_export_result(MapperI18n.text("Essai Kenney indisponible"), started.error)
 		return
 	prop_trial = started
 	refresh_selection()
-	status("Préparation de la caisse Kenney et de sa collision…")
+	status(MapperI18n.text("Préparation de la caisse Kenney et de sa collision…"))
 	var report := str(started.path) + "/result.json"
 	while not shutting_down and not FileAccess.file_exists(report) and OS.is_process_running(started.pid):
 		await get_tree().create_timer(0.25).timeout
@@ -1008,10 +1083,10 @@ func start_prop_trial() -> void:
 	refresh_selection()
 	var result = JSON.parse_string(FileAccess.get_file_as_string(report)) if FileAccess.file_exists(report) else null
 	if result is Dictionary and result.get("ok", false):
-		status("VODKA lancé · la caisse sera chargée près du point de placement en mode Histoire.")
+		status(MapperI18n.text("VODKA lancé · la caisse sera chargée près du point de placement en mode Histoire."))
 	else:
-		var message := str(result.get("error", "La préparation s’est arrêtée.")) if result is Dictionary else "La préparation s’est arrêtée."
-		show_export_result("Essai Kenney indisponible", message + "\n" + str(started.path) + "/preparation.log")
+		var message := str(result.get("error", MapperI18n.text("La préparation s’est arrêtée."))) if result is Dictionary else MapperI18n.text("La préparation s’est arrêtée.")
+		show_export_result(MapperI18n.text("Essai Kenney indisponible"), message + "\n" + str(started.path) + "/preparation.log")
 
 func property_changed(value: float, axis: int) -> void:
 	if sync_lock or doc.selection.size() != 1: return
@@ -1118,9 +1193,9 @@ func canvas_input(ev: InputEvent) -> void:
 			var point = surface_point(ev.position)
 			if measure_first == null:
 				measure_first = point
-				status("Mesure : cliquez le second point")
+				status(MapperI18n.text("Mesure : cliquez le second point"))
 			else:
-				status("Distance : %.3f m" % measure_first.distance_to(point))
+				status(MapperI18n.text("Distance : %.3f m") % measure_first.distance_to(point))
 				var line = make_lines(PackedVector3Array([measure_first, point]), Color("#eac16e"))
 				world_root.add_child(line)
 				measure_first = null
@@ -1142,7 +1217,7 @@ func canvas_input(ev: InputEvent) -> void:
 			doc.selection = [o.id]
 			refresh_objects()
 			if not ev.shift_pressed: placing = false; ghost.visible = false
-			status("Placé : " + str(o.model))
+			status(MapperI18n.text("Placé : ") + str(o.model))
 			return
 		if world_tools.mode != 0:
 			world_tools.click(ev.position, ev.ctrl_pressed)
@@ -1272,27 +1347,27 @@ func _process(dt: float) -> void:
 		dirty_timer = 0
 		if doc.dirty and "--test-mode" not in OS.get_cmdline_user_args():
 			var err = Doc.write_atomic(MapperPaths.cache() + "/autosave.json", doc.project_json(camera_data()))
-			if err != OK: status("Échec de l’autosauvegarde : " + error_string(err))
+			if err != OK: status(MapperI18n.text("Échec de l’autosauvegarde : ") + error_string(err))
 	if stats_timer > 0.5:
 		stats_timer = 0
 		poll_region()
 		if assets.thumbnails_updating(): refresh_catalogue_icons()
-		title_label.text = "  GTA6 Mapper %s  /  " % ProjectSettings.get_setting("application/config/version") + (doc.path.get_file() if not doc.path.is_empty() else "Nouveau projet") + (" *" if doc.dirty else "")
+		title_label.text = "  GTA6 Mapper %s  /  " % ProjectSettings.get_setting("application/config/version") + (doc.path.get_file() if not doc.path.is_empty() else MapperI18n.text("Nouveau projet")) + (" *" if doc.dirty else "")
 		var gp = v2g(cam.position)
-		metrics_label.text = "  %d objets · %d sélectionnés  |  Caméra X %.1f  Y %.1f  Z %.1f  |  %d FPS · %.0f Mio allocations" % [doc.objects.size(), doc.selection.size(), gp[0], gp[1], gp[2], Engine.get_frames_per_second(), OS.get_static_memory_usage() / 1048576.0]
-		map_label.text = "  Carte · " + world.status() + (" | " + live_world.status() if live_world != null else "")
+		metrics_label.text = MapperI18n.text("  %d objets · %d sélectionnés  |  Caméra X %.1f  Y %.1f  Z %.1f  |  %d FPS · %.0f Mio allocations") % [doc.objects.size(), doc.selection.size(), gp[0], gp[1], gp[2], Engine.get_frames_per_second(), OS.get_static_memory_usage() / 1048576.0]
+		map_label.text = MapperI18n.text("  Carte · ") + world.status() + (" | " + live_world.status() if live_world != null else "")
 		if map_process >= 0 and not OS.is_process_running(map_process):
 			map_process = -1
 			var result = JSON.parse_string(FileAccess.get_file_as_string(map_result_path)) if FileAccess.file_exists(map_result_path) else null
 			world._ready()
 			world.refresh()
 			if result is Dictionary and not result.get("ok", false):
-				status(str(result.get("error", "La préparation de la carte a échoué.")))
+				status(str(result.get("error", MapperI18n.text("La préparation de la carte a échoué."))))
 			elif result is Dictionary and world.ready_manifest:
 				if live_world != null: live_world.start_provider()
-				status("Préparation de la carte terminée")
+				status(MapperI18n.text("Préparation de la carte terminée"))
 			else:
-				status("La préparation a échoué. Vérifie le chemin de Python 3 dans Outils → Paramètres.")
+				status(MapperI18n.text("La préparation a échoué. Vérifie le chemin de Python 3 dans Outils → Paramètres."))
 
 
 func selected_editable() -> Array:
@@ -1322,7 +1397,7 @@ func duplicate_selection() -> void:
 		ids.append(copy.id)
 	doc.selection = ids
 	refresh_objects()
-	status("%d copie(s) créée(s) · Ctrl+Z pour annuler" % ids.size())
+	status(MapperI18n.text("%d copie(s) créée(s) · Ctrl+Z pour annuler") % ids.size())
 
 func unique_id() -> String:
 	var id = "o" + str(doc.seq)
@@ -1354,13 +1429,13 @@ func undo() -> void:
 	if doc.undo():
 		refresh_objects()
 		world_tools.sync()
-		status("Modification annulée")
+		status(MapperI18n.text("Modification annulée"))
 
 func redo() -> void:
 	if doc.redo():
 		refresh_objects()
 		world_tools.sync()
-		status("Modification rétablie")
+		status(MapperI18n.text("Modification rétablie"))
 
 func align_selection(axis: int) -> void:
 	var objects = selected_editable()
@@ -1386,7 +1461,7 @@ func ground_selection() -> void:
 			o.pos[2] = hit.y - model_bounds.position.y
 			hits += 1
 	refresh_objects()
-	status("%d / %d objets plaqués sur la géométrie lointaine" % [hits, objects.size()])
+	status(MapperI18n.text("%d / %d objets plaqués sur la géométrie lointaine") % [hits, objects.size()])
 
 func focus_selection() -> void:
 	if world_tools.mode != 0:
@@ -1412,13 +1487,13 @@ func top_view() -> void:
 	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 	var target = gizmo.point if not doc.selection.is_empty() else cam.target
 	cam.jump(target + Vector3(0, maxf(cam.orbit_distance, 50), 0.01), target)
-	view_label.text = "Vue de dessus · X / Y du jeu"
+	view_label.text = MapperI18n.text("Vue de dessus · X / Y du jeu")
 	canvas.grab_focus()
 
 func perspective() -> void:
 	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 	cam.jump(cam.target + Vector3(40, 30, 40), cam.target)
-	view_label.text = "Perspective · coordonnées du jeu en mètres"
+	view_label.text = MapperI18n.text("Perspective · coordonnées du jeu en mètres")
 	canvas.grab_focus()
 
 func test_zone() -> void:
@@ -1430,7 +1505,7 @@ func overview() -> void:
 	world.radius = 15000
 	cam.jump(Vector3(-1200, 11000, 11500), Vector3(-1200, 0, 0))
 	world.refresh()
-	status("Vue d’ensemble · carte lointaine · chargement limité au budget mémoire")
+	status(MapperI18n.text("Vue d’ensemble · carte lointaine · chargement limité au budget mémoire"))
 	canvas.grab_focus()
 
 func camera_data() -> Dictionary:
@@ -1439,9 +1514,9 @@ func camera_data() -> Dictionary:
 func save_project() -> void:
 	if doc.path.is_empty(): save_as(); return
 	var err = Doc.write_atomic(doc.path, doc.project_json(camera_data()))
-	if err != OK: status("Échec sauvegarde : " + error_string(err)); return
+	if err != OK: status(MapperI18n.text("Échec sauvegarde : ") + error_string(err)); return
 	doc.dirty = false
-	status("Projet enregistré : " + doc.path)
+	status(MapperI18n.text("Projet enregistré : ") + doc.path)
 
 func save_as() -> void:
 	file_dialog(true)
@@ -1449,12 +1524,12 @@ func save_as() -> void:
 func file_dialog(save: bool, placements := false) -> void:
 	cam.stop()
 	var dialog = FileDialog.new()
-	dialog.title = "Enregistrer le projet" if save else "Ouvrir un projet ou des placements"
+	dialog.title = MapperI18n.text("Enregistrer le projet") if save else MapperI18n.text("Ouvrir un projet ou des placements")
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.use_native_dialog = false
 	dialog.file_mode = FileDialog.FILE_MODE_SAVE_FILE if save else FileDialog.FILE_MODE_OPEN_FILE
-	dialog.add_filter("*.json", "Projet / placements JSON")
-	if not save: dialog.add_filter("*.txt", "Placements MapLoader")
+	dialog.add_filter("*.json", MapperI18n.text("Projet / placements JSON"))
+	if not save: dialog.add_filter("*.txt", MapperI18n.text("Placements MapLoader"))
 	var dest = MapperPaths.root() + "/projects"
 	DirAccess.make_dir_recursive_absolute(dest)
 	dialog.current_dir = dest
@@ -1473,11 +1548,11 @@ func file_dialog(save: bool, placements := false) -> void:
 	dialog.popup_centered_ratio(0.7)
 
 func open_file(file: String) -> void:
-	if not FileAccess.file_exists(file): status("Fichier absent : " + file); return
+	if not FileAccess.file_exists(file): status(MapperI18n.text("Fichier absent : ") + file); return
 	var text = FileAccess.get_file_as_string(file)
 	var previous = doc.snapshot()
 	if not doc.load_text(text, cat.by_name):
-		status("Import refusé : " + doc.error)
+		status(MapperI18n.text("Import refusé : ") + doc.error)
 		return
 	doc.undo_stack.append(previous)
 	doc.redo_stack.clear()
@@ -1496,15 +1571,15 @@ func open_file(file: String) -> void:
 	refresh_objects()
 	world_tools.reset_selection()
 	world_tools.sync()
-	status("Projet ouvert : %d objets, %d modifications du monde" % [doc.objects.size(), doc.world_edits.size()])
+	status(MapperI18n.text("Projet ouvert : %d objets, %d modifications du monde") % [doc.objects.size(), doc.world_edits.size()])
 
 func choose_export_folder() -> void:
 	if facade_worker != null:
-		status("Un export est déjà en cours.")
+		status(MapperI18n.text("Un export est déjà en cours."))
 		return
 	cam.stop()
 	var dialog := FileDialog.new()
-	dialog.title = "Choisir le dossier d’export"
+	dialog.title = MapperI18n.text("Choisir le dossier d’export")
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.file_mode = FileDialog.FILE_MODE_OPEN_DIR
 	dialog.use_native_dialog = true
@@ -1520,46 +1595,46 @@ func choose_export_folder() -> void:
 
 func export_game(destination: String = "") -> void:
 	if facade_worker != null:
-		status("Un export est déjà en cours.")
+		status(MapperI18n.text("Un export est déjà en cours."))
 		return
 	var workspace := MapperPaths.root()
 	var portable := not destination.is_empty()
 	var has_custom: bool = doc.objects.any(func(item): return item.get("enabled", true) and item.get("custom", false))
 	if not portable and not has_custom and FacadeExport.pending(workspace):
-		var ready := make_dialog("Installer l’export Tequesta")
-		ready.dialog_text = "Le paquet Tequesta a été vérifié. Publie-le, puis relance le jeu pour l’appliquer."
-		ready.get_ok_button().text = "Installer"
-		ready.add_cancel_button("Annuler")
+		var ready := make_dialog(MapperI18n.text("Installer l’export Tequesta"))
+		ready.dialog_text = MapperI18n.text("Le paquet Tequesta a été vérifié. Publie-le, puis relance le jeu pour l’appliquer.")
+		ready.get_ok_button().text = MapperI18n.text("Installer")
+		ready.add_cancel_button(MapperI18n.text("Annuler"))
 		ready.canceled.connect(ready.queue_free)
 		ready.confirmed.connect(start_facade_export.bind(PackedStringArray(), 0, {}, "", ""))
 		ready.popup_centered()
 		return
 	var batch := FacadeExport.collect(doc)
 	if not str(batch.error).is_empty():
-		show_export_result("Export refusé", batch.error)
+		show_export_result(MapperI18n.text("Export refusé"), batch.error)
 		return
 	if int(batch.count) > 0:
 		var prerequisite := FacadeExport.prerequisites(workspace, MapperPaths.game())
 		if not prerequisite.is_empty():
-			show_export_result("Export refusé", prerequisite)
+			show_export_result(MapperI18n.text("Export refusé"), prerequisite)
 			return
 	var out := workspace + "/mods/CustomMap"
 	var nearby := live_world.world_records if live_world != null else {}
 	var data := MapperRuntimeExport.build(doc, cat.by_name, nearby, batch.ids, true)
 	if not str(data.error).is_empty():
-		show_export_result("Export refusé", str(data.error))
+		show_export_result(MapperI18n.text("Export refusé"), str(data.error))
 		return
 	var prop_count: int = data.props.size()
 	if prop_count > 0 or int(batch.count) > 0:
 		var folder := destination if portable else workspace + "/exports"
 		if DirAccess.make_dir_recursive_absolute(folder) != OK:
-			show_export_result("Export refusé", "Impossible de créer le dossier d’export.")
+			show_export_result(MapperI18n.text("Export refusé"), MapperI18n.text("Impossible de créer le dossier d’export."))
 			return
-		var dialog := make_dialog("Exporter le mapping et ses ressources")
-		var details := "%d placements natifs · %d props personnalisés · %d ouvertures" % [data.placements.size(), prop_count, batch.count]
-		if not data.skipped.is_empty(): details += "\n\nÉléments réservés au projet\n" + "\n".join(data.skipped)
-		dialog.get_ok_button().text = "Exporter"
-		dialog.add_cancel_button("Annuler")
+		var dialog := make_dialog(MapperI18n.text("Exporter le mapping et ses ressources"))
+		var details := MapperI18n.text("%d placements natifs · %d props personnalisés · %d ouvertures") % [data.placements.size(), prop_count, batch.count]
+		if not data.skipped.is_empty(): details += MapperI18n.text("\n\nÉléments réservés au projet\n") + "\n".join(data.skipped)
+		dialog.get_ok_button().text = MapperI18n.text("Exporter")
+		dialog.add_cancel_button(MapperI18n.text("Annuler"))
 		dialog.canceled.connect(dialog.queue_free)
 		var project_name: String = doc.path.get_file().get_basename()
 		if batch.rows.is_empty():
@@ -1572,14 +1647,14 @@ func export_game(destination: String = "") -> void:
 			summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			content.add_child(summary)
 			var streaming := CheckBox.new()
-			streaming.text = "Streamer les façades (expérimental)"
+			streaming.text = MapperI18n.text("Streamer les façades (expérimental)")
 			content.add_child(streaming)
 			var storage := Label.new()
 			storage.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			content.add_child(storage)
 			var update_storage := func(enabled: bool):
-				storage.text = ("Profil VODKA Xbox Series 1.0.2.1. Le jeu utilise les archives déjà installées."
-					if enabled else "Le premier lancement prépare une copie de ressources d’environ 75 Gio.")
+				storage.text = (MapperI18n.text("Profil VODKA Xbox Series 1.0.2.1. Le jeu utilise les archives déjà installées.")
+					if enabled else MapperI18n.text("Le premier lancement prépare une copie de ressources d’environ 75 Gio."))
 			streaming.toggled.connect(update_storage)
 			update_storage.call(streaming.button_pressed)
 			dialog.add_child(content)
@@ -1592,32 +1667,32 @@ func export_game(destination: String = "") -> void:
 	var active_resources := FileAccess.file_exists(current) and FileAccess.get_file_as_string(current).strip_edges() != "placements"
 	var remove_facades := not portable and (FacadeExport.active(workspace) or active_resources)
 	if not portable and empty_export and not remove_facades and not FileAccess.file_exists(out + "/" + MapperRuntimeExport.FILE) and not FileAccess.file_exists(out + "/placements.txt"):
-		status("Aucune opération compatible à exporter.")
+		status(MapperI18n.text("Aucune opération compatible à exporter."))
 		if data.skipped.is_empty(): return
-	var confirm := make_dialog("Exporter vers un dossier" if portable else "Exporter le mapping en jeu")
-	confirm.dialog_text = "%d ajouts · %d masquages · %d remplacements ou déplacements" % [data.placements.size(), data.masks, data.swaps]
+	var confirm := make_dialog(MapperI18n.text("Exporter vers un dossier") if portable else MapperI18n.text("Exporter le mapping en jeu"))
+	confirm.dialog_text = MapperI18n.text("%d ajouts · %d masquages · %d remplacements ou déplacements") % [data.placements.size(), data.masks, data.swaps]
 	if portable and empty_export:
-		confirm.dialog_text = "Aucun placement ni ouverture compatible à exporter."
+		confirm.dialog_text = MapperI18n.text("Aucun placement ni ouverture compatible à exporter.")
 	elif portable:
-		confirm.dialog_text += "\nLe paquet sera créé dans un nouveau sous-dossier de\n" + destination
+		confirm.dialog_text += MapperI18n.text("\nLe paquet sera créé dans un nouveau sous-dossier de\n") + destination
 	else:
-		confirm.dialog_text += "\nLe MapLoader v6 applique les opérations près du joueur. F7 permet de désactiver ou réactiver la carte exportée."
+		confirm.dialog_text += MapperI18n.text("\nLe MapLoader v6 applique les opérations près du joueur. F7 permet de désactiver ou réactiver la carte exportée.")
 	if empty_export and not portable:
-		confirm.dialog_text += "\nCet export vide retire la carte actuellement exportée."
+		confirm.dialog_text += MapperI18n.text("\nCet export vide retire la carte actuellement exportée.")
 	elif remove_facades:
-		confirm.dialog_text += "\nLe paquet d’ouvertures du précédent export sera désactivé."
+		confirm.dialog_text += MapperI18n.text("\nLe paquet d’ouvertures du précédent export sera désactivé.")
 	if not data.skipped.is_empty():
-		confirm.dialog_text += "\n\n%d élément(s) restent dans le projet JSON." % data.skipped.size()
+		confirm.dialog_text += MapperI18n.text("\n\n%d élément(s) restent dans le projet JSON.") % data.skipped.size()
 		for i in mini(9, data.skipped.size()):
 			confirm.dialog_text += "\n• " + data.skipped[i]
 		if data.skipped.size() > 9:
-			confirm.dialog_text += "\n• %d autre(s) élément(s)" % (data.skipped.size() - 9)
+			confirm.dialog_text += MapperI18n.text("\n• %d autre(s) élément(s)") % (data.skipped.size() - 9)
 	if portable and empty_export:
-		confirm.get_ok_button().text = "Fermer"
+		confirm.get_ok_button().text = MapperI18n.text("Fermer")
 		confirm.popup_centered(Vector2i(610, 230))
 		return
-	confirm.get_ok_button().text = "Retirer la carte exportée" if empty_export else "Exporter"
-	confirm.add_cancel_button("Annuler")
+	confirm.get_ok_button().text = MapperI18n.text("Retirer la carte exportée") if empty_export else MapperI18n.text("Exporter")
+	confirm.add_cancel_button(MapperI18n.text("Annuler"))
 	confirm.canceled.connect(confirm.queue_free)
 	if portable:
 		confirm.confirmed.connect(start_folder_export.bind(destination, batch.rows, data.duplicate(true), doc.path.get_file().get_basename()))
@@ -1631,31 +1706,31 @@ func start_folder_export(destination: String, rows: PackedStringArray, data: Dic
 	var started := facade_worker.start(FolderExport.run.bind(MapperPaths.root(), MapperPaths.game(), destination, project_name, rows, data, stream_facades))
 	if started != OK:
 		facade_worker = null
-		show_export_result("Export refusé", error_string(started))
+		show_export_result(MapperI18n.text("Export refusé"), error_string(started))
 		return
-	status("Préparation du dossier de mapping…")
+	status(MapperI18n.text("Préparation du dossier de mapping…"))
 	while facade_worker.is_alive(): await get_tree().process_frame
 	var result: Dictionary = facade_worker.wait_to_finish()
 	facade_worker = null
 	if not str(result.error).is_empty():
-		show_export_result("Export vers le dossier refusé", result.error)
+		show_export_result(MapperI18n.text("Export vers le dossier refusé"), result.error)
 		return
 	if activate_locally:
 		var active := MapperDocument.write_atomic(MapperPaths.root().path_join(FolderExport.CURRENT), str(result.path).get_file() + "\n")
-		if active != OK: result.notes.append("Le raccourci principal n’a pas pu être actualisé. Lance le mapping depuis ce dossier.")
-	status("Paquet exporté · " + str(result.path))
+		if active != OK: result.notes.append(MapperI18n.text("Le raccourci principal n’a pas pu être actualisé. Lance le mapping depuis ce dossier."))
+	status(MapperI18n.text("Paquet exporté · ") + str(result.path))
 	if shutting_down: return
-	var dialog := make_dialog("Paquet de mapping exporté")
+	var dialog := make_dialog(MapperI18n.text("Paquet de mapping exporté"))
 	dialog.dialog_text = str(result.path)
 	if not result.notes.is_empty(): dialog.dialog_text += "\n\n" + "\n".join(result.notes)
-	dialog.add_button("Ouvrir le dossier", true, "open_folder")
-	dialog.add_button("Lancer avec VODKA", false, "launch_mapping")
+	dialog.add_button(MapperI18n.text("Ouvrir le dossier"), true, "open_folder")
+	dialog.add_button(MapperI18n.text("Lancer avec VODKA"), false, "launch_mapping")
 	dialog.custom_action.connect(func(action: StringName):
 		if action == &"open_folder": OS.shell_open(str(result.path))
 		if action == &"launch_mapping":
 			var launch := str(result.path).path_join("Lancer le mapping.ps1")
 			if OS.create_process("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launch, "-DossierMapper", MapperPaths.root(), "-DossierJeu", MapperPaths.game()], true) < 0:
-				status("Impossible de démarrer le lanceur du mapping.")
+				status(MapperI18n.text("Impossible de démarrer le lanceur du mapping."))
 	)
 	dialog.popup_centered(Vector2i(610, 230))
 
@@ -1665,26 +1740,26 @@ func start_facade_export(rows: PackedStringArray, count: int, data: Dictionary, 
 	var started := facade_worker.start(FacadeExport.run.bind(MapperPaths.root(), MapperPaths.game(), rows))
 	if started != OK:
 		facade_worker = null
-		show_export_result("Export refusé", error_string(started))
+		show_export_result(MapperI18n.text("Export refusé"), error_string(started))
 		return
-	status("Export des façades en cours · recherche, vérification et compactage…")
+	status(MapperI18n.text("Export des façades en cours · recherche, vérification et compactage…"))
 	while facade_worker.is_alive(): await get_tree().process_frame
 	var result: Dictionary = facade_worker.wait_to_finish()
 	facade_worker = null
 	if not result.exported:
-		show_export_result("Export de façade refusé", result.message)
+		show_export_result(MapperI18n.text("Export de façade refusé"), result.message)
 		return
 	var message: String = result.message
-	if count > 0: message = "%d ouverture(s) vérifiée(s).\n%s" % [count, message]
+	if count > 0: message = MapperI18n.text("%d ouverture(s) vérifiée(s).\n%s") % [count, message]
 	if result.installed and int(data.get("count", 0)) > 0:
 		var saved := MapperRuntimeExport.save_package(out, data, project_name)
-		if saved.error != OK: message += "\nÉchec de l’export MapLoader : " + error_string(saved.error)
-		elif saved.mirrors != OK: message += "\nMapLoader exporté. Fichiers de compatibilité non actualisés."
-		else: message += "\n%d opération(s) MapLoader exportée(s)." % data.count
+		if saved.error != OK: message += MapperI18n.text("\nÉchec de l’export MapLoader : ") + error_string(saved.error)
+		elif saved.mirrors != OK: message += MapperI18n.text("\nMapLoader exporté. Fichiers de compatibilité non actualisés.")
+		else: message += MapperI18n.text("\n%d opération(s) MapLoader exportée(s).") % data.count
 	if result.installed:
 		var active := MapperDocument.write_atomic(MapperPaths.root().path_join(FolderExport.CURRENT), "placements\n")
-		if active != OK: message += "\nLe raccourci principal n’a pas pu être actualisé."
-	show_export_result("Export des façades prêt à jouer" if result.installed else "Export des façades à installer", message)
+		if active != OK: message += MapperI18n.text("\nLe raccourci principal n’a pas pu être actualisé.")
+	show_export_result(MapperI18n.text("Export des façades prêt à jouer") if result.installed else MapperI18n.text("Export des façades à installer"), message)
 
 func show_export_result(title: String, message: String) -> void:
 	status(title)
@@ -1696,21 +1771,21 @@ func show_export_result(title: String, message: String) -> void:
 func export_placements(data: Dictionary, out: String, remove_facades := false) -> void:
 	var result := MapperRuntimeExport.save_package(out, data, doc.path.get_file().get_basename())
 	if result.error != OK:
-		status("Échec export · " + error_string(result.error))
+		status(MapperI18n.text("Échec export · ") + error_string(result.error))
 		return
 	if remove_facades:
 		var removed := FacadeExport.retire(MapperPaths.root())
 		if removed != OK:
-			show_export_result("Ouvertures précédentes encore actives", error_string(removed))
+			show_export_result(MapperI18n.text("Ouvertures précédentes encore actives"), error_string(removed))
 			return
 	var current := MapperDocument.write_atomic(MapperPaths.root().path_join(FolderExport.CURRENT), "placements\n")
 	if current != OK:
-		show_export_result("Raccourci du mapping non actualisé", error_string(current))
+		show_export_result(MapperI18n.text("Raccourci du mapping non actualisé"), error_string(current))
 		return
 	if result.mirrors != OK:
-		status("Carte exportée · fichier de compatibilité non actualisé · " + error_string(result.mirrors))
+		status(MapperI18n.text("Carte exportée · fichier de compatibilité non actualisé · ") + error_string(result.mirrors))
 		return
-	status("Carte exportée · %d opération(s) · %d élément(s) conservé(s) dans le projet" % [data.count, data.skipped.size()])
+	status(MapperI18n.text("Carte exportée · %d opération(s) · %d élément(s) conservé(s) dans le projet") % [data.count, data.skipped.size()])
 
 func project_action(index: int) -> void:
 	match index:
@@ -1754,7 +1829,7 @@ func tools_action(index: int) -> void:
 			measure_first = null
 			placing = false
 			ghost.visible = false
-			status("Mesure : cliquez deux points sur la carte")
+			status(MapperI18n.text("Mesure : cliquez deux points sur la carte"))
 		5: help_dialog()
 		6: prepare_region()
 		7: open_sixng()
@@ -1780,8 +1855,8 @@ func new_project() -> void:
 func confirm_discard(action: Callable) -> void:
 	if not doc.dirty: action.call(); return
 	var d = ConfirmationDialog.new()
-	d.title = "Modifications non enregistrées"
-	d.dialog_text = "Continuer sans enregistrer le projet actuel ?\nL’autosauvegarde est disponible dans Outils."
+	d.title = MapperI18n.text("Modifications non enregistrées")
+	d.dialog_text = MapperI18n.text("Continuer sans enregistrer le projet actuel ?\nL’autosauvegarde est disponible dans Outils.")
 	d.confirmed.connect(func(): action.call(); d.queue_free())
 	d.canceled.connect(d.queue_free)
 	ui.add_child(d)
@@ -1800,7 +1875,7 @@ func load_example() -> void:
 	assets.request(chosen)
 	show_preview()
 	place_button.disabled = false
-	status("Exemple ajouté · trois modèles précédemment validés en jeu")
+	status(MapperI18n.text("Exemple ajouté · trois modèles précédemment validés en jeu"))
 
 func make_dialog(title: String) -> AcceptDialog:
 	cam.stop()
@@ -1813,17 +1888,17 @@ func make_dialog(title: String) -> AcceptDialog:
 	return d
 
 func teleport_dialog() -> void:
-	var d = make_dialog("Aller aux coordonnées du jeu")
+	var d = make_dialog(MapperI18n.text("Aller aux coordonnées du jeu"))
 	var v = VBoxContainer.new()
 	d.add_child(v)
-	label("Position de la caméra en mètres", v)
+	label(MapperI18n.text("Position de la caméra en mètres"), v)
 	var gp = v2g(cam.position)
 	var inputs = []
 	for i in 3:
 		var r = row(v)
-		label(["X", "Y", "Z · hauteur"][i], r)
+		label(["X", "Y", MapperI18n.text("Z · hauteur")][i], r)
 		inputs.append(spin(r, gp[i]))
-	d.get_ok_button().text = "Aller"
+	d.get_ok_button().text = MapperI18n.text("Aller")
 	d.confirmed.connect(func():
 		var p = Vector3(inputs[0].value, inputs[2].value, -inputs[1].value)
 		cam.position = p
@@ -1837,13 +1912,13 @@ func teleport_dialog() -> void:
 
 func array_dialog() -> void:
 	var selected = selected_editable()
-	if selected.is_empty(): status("Sélectionnez un objet"); return
-	var d = make_dialog("Créer une rangée")
+	if selected.is_empty(): status(MapperI18n.text("Sélectionnez un objet")); return
+	var d = make_dialog(MapperI18n.text("Créer une rangée"))
 	var v = VBoxContainer.new()
 	d.add_child(v)
-	label("Nombre de copies", v)
+	label(MapperI18n.text("Nombre de copies"), v)
 	var count = spin(v, 5, 1, 500, 1)
-	label("Décalage entre copies · coordonnées du jeu", v)
+	label(MapperI18n.text("Décalage entre copies · coordonnées du jeu"), v)
 	var inputs = []
 	for i in 3:
 		var r = row(v)
@@ -1862,64 +1937,86 @@ func array_dialog() -> void:
 	d.popup_centered()
 
 func prepare_world() -> void:
-	if map_process >= 0: status("Préparation carte déjà en cours"); return
+	if map_process >= 0: status(MapperI18n.text("Préparation carte déjà en cours")); return
 	map_result_path = MapperPaths.cache() + "/preparation-carte-%d.json" % OS.get_process_id()
 	if FileAccess.file_exists(map_result_path): DirAccess.remove_absolute(map_result_path)
 	map_process = OS.create_process(MapperPaths.python(), [MapperPaths.root() + "/tools/mapper_assets.py", "world", MapperPaths.game(), map_result_path], false)
-	status("Préparation du fond de carte en arrière-plan…" if map_process >= 0 else "Python 3 introuvable. Vérifie son chemin dans Outils → Paramètres.")
+	status(MapperI18n.text("Préparation du fond de carte en arrière-plan…") if map_process >= 0 else MapperI18n.text("Python 3 introuvable. Vérifie son chemin dans Outils → Paramètres."))
+
+func language_dialog() -> void:
+	var dialog = make_dialog(MapperI18n.text("Langue / Language"))
+	var column := VBoxContainer.new()
+	dialog.add_child(column)
+	label(MapperI18n.text("Choisis la langue. Le changement s’applique au prochain lancement."), column)
+	var language := OptionButton.new()
+	language.add_item("Français")
+	language.add_item("English")
+	var selected := MapperI18n.saved_locale()
+	language.select(1 if (selected if not selected.is_empty() else MapperI18n.locale) == "en" else 0)
+	column.add_child(language)
+	dialog.get_ok_button().text = MapperI18n.text("Enregistrer")
+	dialog.add_cancel_button(MapperI18n.text("Annuler"))
+	dialog.confirmed.connect(func():
+		if MapperI18n.save_locale("en" if language.selected == 1 else "fr") != OK:
+			status(MapperI18n.text("Impossible d’enregistrer la langue."))
+		else:
+			status(MapperI18n.text("Langue enregistrée. Ferme et rouvre le Mapper pour l’appliquer.")))
+	dialog.canceled.connect(dialog.queue_free)
+	dialog.popup_centered()
 
 func settings_dialog() -> void:
-	var d = make_dialog("Paramètres")
+	var d = make_dialog(MapperI18n.text("Paramètres"))
+	d.get_ok_button().text = MapperI18n.text("Enregistrer")
 	var scroll = ScrollContainer.new()
 	scroll.custom_minimum_size = Vector2(620, 500)
 	d.add_child(scroll)
 	var v = VBoxContainer.new()
 	v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(v)
-	label("Sensibilité de la molette · Ctrl pour les petits déplacements", v)
+	label(MapperI18n.text("Sensibilité de la molette · Ctrl pour les petits déplacements"), v)
 	var wheel = spin(v, cam.wheel_sensitivity * 100.0, 25, 200, 5)
 	wheel.suffix = "%"
-	label("Anticrénelage de la vue 3D", v)
+	label(MapperI18n.text("Anticrénelage de la vue 3D"), v)
 	var aa = OptionButton.new()
-	for option in ["Désactivé", "MSAA 2×", "MSAA 4×"]: aa.add_item(option)
+	for option in [MapperI18n.text("Désactivé"), "MSAA 2×", "MSAA 4×"]: aa.add_item(option)
 	aa.select(antialiasing)
 	v.add_child(aa)
 	var use_shadows = CheckBox.new()
-	use_shadows.text = "Ombres près de la caméra"
+	use_shadows.text = MapperI18n.text("Ombres près de la caméra")
 	use_shadows.button_pressed = shadows
 	v.add_child(use_shadows)
-	label("Fréquence de la vue 3D", v)
+	label(MapperI18n.text("Fréquence de la vue 3D"), v)
 	var fps = OptionButton.new()
-	fps.add_item("Synchronisée à l’écran", 0)
-	for rate in [60, 120, 144]: fps.add_item("%d i/s maximum" % rate, rate)
+	fps.add_item(MapperI18n.text("Synchronisée à l’écran"), 0)
+	for rate in [60, 120, 144]: fps.add_item(MapperI18n.text("%d i/s maximum") % rate, rate)
 	fps.select(fps.get_item_index(fps_limit))
 	v.add_child(fps)
-	label("Installation du jeu · lecture seule", v)
+	label(MapperI18n.text("Installation du jeu · lecture seule"), v)
 	var game = LineEdit.new()
 	game.text = MapperPaths.game()
 	v.add_child(game)
-	label("Exécutable Python 3 · pour préparer les modèles", v)
+	label(MapperI18n.text("Exécutable Python 3 · pour préparer les modèles"), v)
 	var python = LineEdit.new()
 	python.text = MapperPaths.python()
 	v.add_child(python)
 	var auto_detail = CheckBox.new()
-	auto_detail.text = "Charger automatiquement les détails autour de la caméra"
+	auto_detail.text = MapperI18n.text("Charger automatiquement les détails autour de la caméra")
 	auto_detail.button_pressed = live_world != null and live_world.enabled
 	v.add_child(auto_detail)
-	label("Rayon des objets détaillés autour de la caméra", v)
+	label(MapperI18n.text("Rayon des objets détaillés autour de la caméra"), v)
 	var detail_radius = spin(v, live_world.radius if live_world != null else MapperLiveWorld.DEFAULT_RADIUS, 18, 100, 2)
 	detail_radius.suffix = "m"
-	label("Budget de modèles détaillés · proximité prioritaire", v)
+	label(MapperI18n.text("Budget de modèles détaillés · proximité prioritaire"), v)
 	var model_limit = spin(v, live_world.model_limit if live_world != null else 512, 128, 2048, 64)
-	label("Rayon de chargement de la carte", v)
+	label(MapperI18n.text("Rayon de chargement de la carte"), v)
 	var radius = spin(v, world.radius, 256, 20000, 256)
 	radius.suffix = "m"
-	label("Cache de la carte lointaine", v)
+	label(MapperI18n.text("Cache de la carte lointaine"), v)
 	var budget = spin(v, world.budget_mb, 64, 2048, 64)
-	budget.suffix = "Mio"
-	label("Hauteur du plan de travail · utilisée en l’absence de surface", v)
+	budget.suffix = MapperI18n.text("Mio")
+	label(MapperI18n.text("Hauteur du plan de travail · utilisée en l’absence de surface"), v)
 	var ground = spin(v, plane_height, -1000, 10000, 0.1)
-	label("Les réglages sont conservés pour les prochaines sessions.", v, true)
+	label(MapperI18n.text("Les réglages sont conservés pour les prochaines sessions."), v, true)
 	d.confirmed.connect(func():
 		var cfg = ConfigFile.new()
 		cfg.load("user://settings.cfg")
@@ -1968,18 +2065,18 @@ func add_bookmark() -> void:
 	if FileAccess.file_exists(file):
 		var data = JSON.parse_string(FileAccess.get_file_as_string(file))
 		if data is Array: bookmarks = data
-	bookmarks.append({"name": "Repère %d" % (bookmarks.size() + 1), "camera": camera_data()})
+	bookmarks.append({"name": MapperI18n.text("Repère %d") % (bookmarks.size() + 1), "camera": camera_data()})
 	Doc.write_atomic(file, JSON.stringify(bookmarks, "\t"))
-	status("Repère enregistré : " + bookmarks.back().name)
+	status(MapperI18n.text("Repère enregistré : ") + bookmarks.back().name)
 
 func bookmarks_dialog() -> void:
-	var d = make_dialog("Repères de navigation")
+	var d = make_dialog(MapperI18n.text("Repères de navigation"))
 	var v = VBoxContainer.new()
 	v.custom_minimum_size.x = 400
 	d.add_child(v)
 	var file = MapperPaths.cache() + "/bookmarks.json"
 	var bookmarks = JSON.parse_string(FileAccess.get_file_as_string(file)) if FileAccess.file_exists(file) else []
-	if not bookmarks is Array or bookmarks.is_empty(): label("Aucun repère. Vue > Ajouter un repère.", v)
+	if not bookmarks is Array or bookmarks.is_empty(): label(MapperI18n.text("Aucun repère. Vue > Ajouter un repère."), v)
 	else:
 		for b in bookmarks:
 			button(str(b.name), v, func(): cam.jump(g2v(b.camera.pos), g2v(b.camera.target)); world.refresh(); d.hide(); d.queue_free())
@@ -1994,8 +2091,8 @@ func diagnostics_dialog() -> void:
 	text.editable = false
 	text.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(text)
-	var lines = PackedStringArray(["Carte : " + world.status(), "Aperçus locaux : %d / %d" % [assets.index.size(), cat.total_models], "Modèles chargés : %d · conversions actives : %d" % [assets.scenes.size(), assets.jobs.size()], "Cache : " + MapperPaths.cache(), ""])
-	lines.append("Journaux locaux des tests en jeu")
+	var lines = PackedStringArray([MapperI18n.text("Carte : ") + world.status(), MapperI18n.text("Aperçus locaux : %d / %d") % [assets.index.size(), cat.total_models], MapperI18n.text("Modèles chargés : %d · conversions actives : %d") % [assets.scenes.size(), assets.jobs.size()], MapperI18n.text("Cache : ") + MapperPaths.cache(), ""])
+	lines.append(MapperI18n.text("Journaux locaux des tests en jeu"))
 	var has_game_logs := false
 	for file in [MapperPaths.root() + "/mods/CustomMap/MapLoader.log", MapperPaths.root() + "/mods/CustomMap/spawn.log", MapperPaths.root() + "/mods/ViceHook.log"]:
 		if not FileAccess.file_exists(file): continue
@@ -2004,35 +2101,38 @@ func diagnostics_dialog() -> void:
 		var log = FileAccess.get_file_as_string(file)
 		var ok = log.count("-> 1")
 		var fail = log.count("-> 0") + log.count("not done")
-		lines.append("%d succès · %d échecs\n" % [ok, fail])
+		lines.append(MapperI18n.text("%d succès · %d échecs\n") % [ok, fail])
 		lines.append(log.right(6000))
-	if not has_game_logs: lines.append("Aucun journal dans ce dossier. La préparation de la carte dans l’éditeur ne produit pas ces journaux.")
+	if not has_game_logs: lines.append(MapperI18n.text("Aucun journal dans ce dossier. La préparation de la carte dans l’éditeur ne produit pas ces journaux."))
 	text.text = "\n".join(lines)
 	d.popup_centered()
 
 func help_dialog() -> void:
-	var d = make_dialog("Aide · GTA6 Mapper")
-	d.dialog_text = "Navigation\nClic droit maintenu + ZQSD ou WASD : voler. E / C : monter / descendre.\nMolette : avancer / reculer. Ctrl+molette : pas fin. Maj+molette : pas plus long.\nEn vol, la molette règle la vitesse. Maj accélère les déplacements au clavier.\nAlt+clic gauche : orbite. Clic milieu : panoramique. F : cadrer.\n\nMapping\nCatalogue : sélectionner pour préparer l’aperçu. Double-clic : placement.\nCliquer sur la carte pour poser. Maj+clic : répéter. Échap : terminer.\nCtrl+clic : multi-sélection. Glisser les axes X/Y/Z pour déplacer.\nR alterne entre les flèches de déplacement et la roue de rotation. W revient au déplacement. Les champs utilisent les XYZ du jeu.\nSuppr : supprimer. Ctrl+D : dupliquer. Ctrl+Z/Y : annuler / rétablir.\nCtrl+S/O : enregistrer / ouvrir. G : grille.\nM : sélection du monde. K : édition géométrique. Ctrl+clic : sélection multiple.\nMonde > Objets ajoutés revient aux outils de placement.\n\nCarte : far-LOD et quartiers détaillés réels, chargés par secteurs.\nLes vrais détails chargent automatiquement autour de la caméra.\nDétail ici permet aussi de préparer un quartier complet.\nLe plan de travail sert de repli quand aucune surface n’est disponible.\n\nExporter jeu prépare les placements, les changements compatibles et les ouvertures vérifiées.\nPour charger les ouvertures, redémarrer avec « Jouer avec le mapping.bat ».\nF7 active ou désactive les opérations du MapLoader dans le jeu.\nLes blocs intérieurs, l’échelle et les inclinaisons restent dans le projet."
+	var d = make_dialog(MapperI18n.text("Aide · GTA6 Mapper"))
+	d.dialog_text = MapperI18n.text("Navigation\nClic droit maintenu + ZQSD ou WASD : voler. E / C : monter / descendre.\nMolette : avancer / reculer. Ctrl+molette : pas fin. Maj+molette : pas plus long.\nEn vol, la molette règle la vitesse. Maj accélère les déplacements au clavier.\nAlt+clic gauche : orbite. Clic milieu : panoramique. F : cadrer.\n\nMapping\nCatalogue : sélectionner pour préparer l’aperçu. Double-clic : placement.\nCliquer sur la carte pour poser. Maj+clic : répéter. Échap : terminer.\nCtrl+clic : multi-sélection. Glisser les axes X/Y/Z pour déplacer.\nR alterne entre les flèches de déplacement et la roue de rotation. W revient au déplacement. Les champs utilisent les XYZ du jeu.\nSuppr : supprimer. Ctrl+D : dupliquer. Ctrl+Z/Y : annuler / rétablir.\nCtrl+S/O : enregistrer / ouvrir. G : grille.\nM : sélection du monde. K : édition géométrique. Ctrl+clic : sélection multiple.\nMonde > Objets ajoutés revient aux outils de placement.\n\nCarte : far-LOD et quartiers détaillés réels, chargés par secteurs.\nLes vrais détails chargent automatiquement autour de la caméra.\nDétail ici permet aussi de préparer un quartier complet.\nLe plan de travail sert de repli quand aucune surface n’est disponible.\n\nExporter jeu prépare les placements, les changements compatibles et les ouvertures vérifiées.\nPour charger les ouvertures, redémarrer avec « Jouer avec le mapping.bat ».\nF7 active ou désactive les opérations du MapLoader dans le jeu.\nLes blocs intérieurs, l’échelle et les inclinaisons restent dans le projet.")
 	d.popup_centered(Vector2i(720, 580))
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT and cam != null: cam.stop()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		confirm_discard(safe_quit)
+		if initial_language_screen != null:
+			get_tree().quit()
+		else:
+			confirm_discard(safe_quit)
 
 
 var region_process := -1
 var region_job := ""
 
 func prepare_region() -> void:
-	if region_process >= 0: status("Une zone détaillée est déjà en préparation"); return
-	if map_process >= 0: status("Attends la fin de la préparation de la carte"); return
+	if region_process >= 0: status(MapperI18n.text("Une zone détaillée est déjà en préparation")); return
+	if map_process >= 0: status(MapperI18n.text("Attends la fin de la préparation de la carte")); return
 	var focus := live_world.focal_point() if live_world != null else cam.position
 	var gp = v2g(focus)
 	DirAccess.make_dir_recursive_absolute(MapperPaths.cache() + "/jobs")
 	region_job = MapperPaths.cache() + "/jobs/region_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_msec()]
 	region_process = OS.create_process(MapperPaths.python(), [MapperPaths.root() + "/tools/mapper_assets.py", "region", MapperPaths.game(), str(gp[0]), str(gp[1]), region_job], false)
-	status("Préparation du quartier en arrière-plan · vous pouvez continuer à mapper" if region_process >= 0 else "Python introuvable : vérifiez Paramètres")
+	status(MapperI18n.text("Préparation du quartier en arrière-plan · vous pouvez continuer à mapper") if region_process >= 0 else MapperI18n.text("Python introuvable : vérifiez Paramètres"))
 
 func poll_region() -> void:
 	if region_process < 0: return
@@ -2042,11 +2142,11 @@ func poll_region() -> void:
 		if result is Dictionary and result.get("ok", false):
 			world._ready()
 			world.refresh()
-			status("Quartier détaillé prêt · chargement automatique à proximité")
-		else: status("Échec du quartier détaillé : " + str(result.get("error", "Réponse invalide")) if result is Dictionary else "Réponse invalide")
+			status(MapperI18n.text("Quartier détaillé prêt · chargement automatique à proximité"))
+		else: status(MapperI18n.text("Échec du quartier détaillé : ") + str(result.get("error", MapperI18n.text("Réponse invalide"))) if result is Dictionary else MapperI18n.text("Réponse invalide"))
 	elif not OS.is_process_running(region_process):
 		region_process = -1
-		status("Le préparateur de zone s’est arrêté sans résultat")
+		status(MapperI18n.text("Le préparateur de zone s’est arrêté sans résultat"))
 
 func save_thumbnail(model: String) -> void:
 	if DisplayServer.get_name() == "headless" or not assets.scenes.has(model): return
@@ -2122,5 +2222,15 @@ func verify_detail_build() -> void:
 	var hit = world.pick_surface(point + Vector3(0, 200, 0), Vector3.DOWN)
 	var ok = complete and hit != null and cat.total_models == 14863 and assets.scenes.size() >= 3 and live_world.failures.is_empty()
 	print("DETAIL BUILD VERIFIED=", ok, " catalogue=", cat.total_models, " models=", assets.scenes.size(), " detailed=", live_world.groups.size(), "/", live_world.wanted.size(), " terrain=", hit, " ready_ms=", Time.get_ticks_msec() - started)
+	await shutdown()
+	get_tree().quit(0 if ok else 1)
+
+func verify_initial_language() -> void:
+	var ok := preload("res://scripts/portable_smoke.gd").check_first_run(self)
+	if not ok or "--expect-chooser" in OS.get_cmdline_user_args():
+		get_tree().quit(0 if ok else 1)
+
+func verify_portable(portable_error: Error) -> void:
+	var ok := await preload("res://scripts/portable_smoke.gd").run(self, portable_error)
 	await shutdown()
 	get_tree().quit(0 if ok else 1)

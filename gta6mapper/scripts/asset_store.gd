@@ -60,11 +60,11 @@ func start_catalogue(models: Array) -> void:
 		inputs[model] = str(custom_sources.get(model, raw_index.get(model, "")))
 	var job := MapperPaths.cache() + "/catalogue/jobs/%d_%d" % [OS.get_process_id(), Time.get_ticks_msec()]
 	if DirAccess.make_dir_recursive_absolute(catalogue_output) != OK:
-		message.emit("Impossible d’écrire dans le cache du catalogue")
+		message.emit(MapperI18n.text("Impossible d’écrire dans le cache du catalogue"))
 		return
 	catalogue_pid = launch_catalogue_worker(job, inputs, false)
 	if catalogue_pid < 0:
-		message.emit("Impossible de lancer le préparateur du catalogue")
+		message.emit(MapperI18n.text("Impossible de lancer le préparateur du catalogue"))
 		return
 	stop_thumbnail_fill()
 	catalogue_job = job
@@ -86,7 +86,7 @@ func fill_cached_thumbnails(priority: Array) -> void:
 	thumbnail_job = MapperPaths.cache() + "/catalogue/jobs/thumbnails_%d_%d" % [OS.get_process_id(), Time.get_ticks_msec()]
 	thumbnail_pid = launch_catalogue_worker(thumbnail_job, inputs, true)
 	if thumbnail_pid < 0:
-		message.emit("Impossible de générer les miniatures du catalogue")
+		message.emit(MapperI18n.text("Impossible de générer les miniatures du catalogue"))
 
 func launch_catalogue_worker(job: String, inputs: Dictionary, thumbnails_only: bool) -> int:
 	var root := MapperPaths.root()
@@ -114,7 +114,7 @@ func thumbnails_updating() -> bool:
 func stop_catalogue() -> void:
 	if catalogue_pid < 0 or catalogue_stopping: return
 	if MapperDocument.write_atomic(catalogue_job + "/stop", "stop") != OK:
-		message.emit("Impossible de demander l’arrêt de la préparation")
+		message.emit(MapperI18n.text("Impossible de demander l’arrêt de la préparation"))
 		return
 	catalogue_stopping = true
 	catalogue_progress.emit({"state": "stopping"})
@@ -136,7 +136,7 @@ func poll_catalogue(dt: float) -> void:
 		catalogue_stopping = false
 		reload_index()
 		if state == "running":
-			status = {"state": "error", "detail": "Le préparateur s’est arrêté"}
+			status = {"state": "error", "detail": MapperI18n.text("Le préparateur s’est arrêté")}
 		status["log"] = catalogue_job
 		catalogue_progress.emit(status)
 	elif packet != catalogue_status and not catalogue_stopping:
@@ -164,11 +164,11 @@ func start_conversion(model: String) -> void:
 	var job = MapperPaths.cache() + "/jobs/" + str(OS.get_process_id()) + "_" + str(job_seq) + ".json"
 	var pid = OS.create_process(MapperPaths.python(), [MapperPaths.root() + "/tools/mapper_assets.py", "model", model, MapperPaths.game(), job], false)
 	if pid < 0:
-		failures[model] = "Python introuvable. Configurez son chemin dans Paramètres."
+		failures[model] = MapperI18n.text("Python introuvable. Configurez son chemin dans Paramètres.")
 		message.emit(str(failures[model]))
 		return
 	jobs[model] = {"pid": pid, "file": job, "started": Time.get_ticks_msec()}
-	message.emit("Préparation du modèle : " + model)
+	message.emit(MapperI18n.text("Préparation du modèle : ") + model)
 
 func _process(dt: float) -> void:
 	poll_catalogue(dt)
@@ -183,12 +183,12 @@ func _process(dt: float) -> void:
 				index[model] = result.path
 				pending.append(model)
 			else:
-				failures[model] = str(result.get("error", "Conversion échouée")) if result is Dictionary else "Réponse de conversion invalide"
+				failures[model] = str(result.get("error", MapperI18n.text("Conversion échouée"))) if result is Dictionary else MapperI18n.text("Réponse de conversion invalide")
 				message.emit(model + " : " + str(failures[model]))
 				ready_model.emit(model)
 		elif not OS.is_process_running(int(job.pid)) and Time.get_ticks_msec() - int(job.started) > 2000:
 			jobs.erase(model)
-			failures[model] = "Le préparateur s’est arrêté sans résultat. Vérifiez Python dans Paramètres."
+			failures[model] = MapperI18n.text("Le préparateur s’est arrêté sans résultat. Vérifiez Python dans Paramètres.")
 			message.emit(str(failures[model]))
 			ready_model.emit(model)
 	if worker != null and not worker.is_alive():
@@ -210,7 +210,7 @@ func _process(dt: float) -> void:
 					lru.append(current)
 					trim_cache()
 		if not scenes.has(current):
-			failures[current] = "Échec de lecture GLB"
+			failures[current] = MapperI18n.text("Échec de lecture GLB")
 		ready_model.emit(current)
 		current = ""
 	if not stopping and worker == null and not pending.is_empty():
@@ -260,4 +260,3 @@ func _exit_tree() -> void:
 	stop_catalogue()
 	stop_thumbnail_fill()
 	if worker != null: worker.wait_to_finish()
-

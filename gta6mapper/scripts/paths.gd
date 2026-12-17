@@ -2,6 +2,7 @@ class_name MapperPaths
 extends RefCounted
 
 static func root() -> String:
+	if MapperPortable.enabled(): return MapperPortable.root()
 	if OS.has_feature("editor"):
 		return ProjectSettings.globalize_path("res://").trim_suffix("/").get_base_dir()
 	var exe_dir = OS.get_executable_path().get_base_dir()
@@ -35,4 +36,3 @@ static func start_render_worker(script: String, log_file: String, arguments: Arr
 		"--log-file", log_file, "--script", "res://scripts/" + script, "--"])
 	command.append_array(arguments)
 	return OS.create_process(executable, command, false)
-

@@ -30,12 +30,12 @@ static func models(library := "") -> Dictionary:
 
 static func import_file(path: String, library := "") -> Dictionary:
 	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null or file.get_length() > MAX_BYTES: return {"error": "Le fichier GLB est illisible ou dépasse 64 Mio."}
+	if file == null or file.get_length() > MAX_BYTES: return {"error": MapperI18n.text("Le fichier GLB est illisible ou dépasse 64 Mio.")}
 	var prepared := prepare_glb(file.get_buffer(file.get_length()), path.get_base_dir())
 	if prepared.has("error"): return prepared
 	var data: PackedByteArray = prepared.data
 	var doc := GLTFDocument.new()
-	if doc.append_from_buffer(data, "", GLTFState.new()) != OK: return {"error": "Godot ne peut pas lire ce modèle."}
+	if doc.append_from_buffer(data, "", GLTFState.new()) != OK: return {"error": MapperI18n.text("Godot ne peut pas lire ce modèle.")}
 	var stem := ""
 	for letter in path.get_file().get_basename().to_lower():
 		stem += letter if letter in "abcdefghijklmnopqrstuvwxyz0123456789" else "_"
@@ -67,7 +67,7 @@ static func import_file(path: String, library := "") -> Dictionary:
 	return imported
 
 static func prepare_glb(bytes: PackedByteArray, source_dir: String) -> Dictionary:
-	var invalid := {"error": "Choisis un GLB 2.0 statique avec géométrie."}
+	var invalid := {"error": MapperI18n.text("Choisis un GLB 2.0 statique avec géométrie.")}
 	if bytes.size() < 24 or bytes.decode_u32(0) != GLB_MAGIC or bytes.decode_u32(4) != 2 or bytes.decode_u32(8) != bytes.size(): return invalid
 	var length := bytes.decode_u32(12)
 	if bytes.decode_u32(16) != GLB_JSON or length > bytes.size() - 20 or length % 4 != 0: return invalid
@@ -76,13 +76,13 @@ static func prepare_glb(bytes: PackedByteArray, source_dir: String) -> Dictionar
 	var skins = gltf.get("skins", [])
 	var animations = gltf.get("animations", [])
 	if not skins is Array or not animations is Array: return invalid
-	if not skins.is_empty(): return {"error": "Ce modèle utilise un squelette. Importe une version avec la pose appliquée."}
+	if not skins.is_empty(): return {"error": MapperI18n.text("Ce modèle utilise un squelette. Importe une version avec la pose appliquée.")}
 	var buffers = gltf.get("buffers", [])
 	var images = gltf.get("images", [])
 	if not buffers is Array or not images is Array: return invalid
 	for buffer in buffers:
 		if not buffer is Dictionary or buffer.has("uri"):
-			return {"error": "Les données de géométrie doivent être intégrées au GLB."}
+			return {"error": MapperI18n.text("Les données de géométrie doivent être intégrées au GLB.")}
 	var external := []
 	for entry in images:
 		if not entry is Dictionary or (entry.has("uri") and not entry.uri is String): return invalid
@@ -95,7 +95,7 @@ static func prepare_glb(bytes: PackedByteArray, source_dir: String) -> Dictionar
 	return result
 
 static func embed_images(bytes: PackedByteArray, bin_header: int, gltf: Dictionary, images: Array, source_dir: String) -> Dictionary:
-	var invalid := {"error": "Le bloc de géométrie du GLB est invalide."}
+	var invalid := {"error": MapperI18n.text("Le bloc de géométrie du GLB est invalide.")}
 	if gltf.buffers.size() != 1 or bin_header + 8 > bytes.size() or bytes.decode_u32(bin_header + 4) != GLB_BIN: return invalid
 	var bin_start := bin_header + 8
 	var bin_length := bytes.decode_u32(bin_header)
@@ -118,11 +118,11 @@ static func embed_images(bytes: PackedByteArray, bin_header: int, gltf: Dictiona
 	gltf.bufferViews = views
 	gltf.buffers[0].byteLength = bin.size()
 	var result := pack_glb(JSON.stringify(gltf, "", false, true).to_utf8_buffer(), bin, bytes.slice(bin_start + bin_length))
-	if result.size() > MAX_BYTES: return {"error": "Le GLB et ses textures dépassent 64 Mio."}
+	if result.size() > MAX_BYTES: return {"error": MapperI18n.text("Le GLB et ses textures dépassent 64 Mio.")}
 	return {"data": result}
 
 static func read_image(folder: String, uri: String, limit: int) -> Dictionary:
-	var blocked := {"error": "La texture doit se trouver dans le dossier du GLB ou dans un de ses sous-dossiers."}
+	var blocked := {"error": MapperI18n.text("La texture doit se trouver dans le dossier du GLB ou dans un de ses sous-dossiers.")}
 	var relative := uri.uri_decode().replace("\\", "/")
 	if relative.is_empty() or relative.begins_with("/") or ":" in relative or "?" in relative or "#" in relative: return blocked
 	var parts := relative.split("/")
@@ -137,12 +137,12 @@ static func read_image(folder: String, uri: String, limit: int) -> Dictionary:
 		if index == parts.size() - 1 and part in directory_access.get_files():
 			var file := FileAccess.open(folder, FileAccess.READ)
 			if file == null: break
-			if file.get_length() > limit: return {"error": "Le GLB et ses textures dépassent 64 Mio."}
+			if file.get_length() > limit: return {"error": MapperI18n.text("Le GLB et ses textures dépassent 64 Mio.")}
 			var data := file.get_buffer(file.get_length())
 			if data.size() >= 8 and data.slice(0, 8).hex_encode() == "89504e470d0a1a0a": return {"data": data, "mime": "image/png"}
 			if data.size() >= 3 and data.slice(0, 3).hex_encode() == "ffd8ff": return {"data": data, "mime": "image/jpeg"}
-			return {"error": "La texture externe doit être une image PNG ou JPEG : " + uri}
-	return {"error": "Texture introuvable à côté du GLB : " + uri}
+			return {"error": MapperI18n.text("La texture externe doit être une image PNG ou JPEG : ") + uri}
+	return {"error": MapperI18n.text("Texture introuvable à côté du GLB : ") + uri}
 
 static func align4(length: int) -> int:
 	return (length + 3) & ~3
@@ -169,12 +169,12 @@ static func pack_glb(json: PackedByteArray, bin: PackedByteArray, tail: PackedBy
 static func launch_trial(root: String, game: String, item: Dictionary) -> Dictionary:
 	var work := root + "/build/Kenney-Scale-Test/jobs/%d_%d" % [OS.get_process_id(), Time.get_ticks_msec()]
 	if not FileAccess.file_exists(root + "/build/Kenney-Story-Test/v2/resources/levels.rpf"):
-		return {"error": "La copie de ressources Kenney n’est pas préparée sur ce poste."}
+		return {"error": MapperI18n.text("La copie de ressources Kenney n’est pas préparée sur ce poste.")}
 	var request := {"scale": MapperDocument.size_factor(item), "position": item.pos, "heading": fposmod(item.rot, 360.0)}
 	var error := MapperDocument.write_atomic(work + "/placement.json", JSON.stringify(request))
 	if error != OK: return {"error": error_string(error)}
 	var pid := OS.create_process("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", root + "/scripts/test-mapper-prop-scale.ps1", "-DossierJeu", game, "-Travail", work, "-RapportMapper"], false)
-	if pid < 0: return {"error": "Impossible de démarrer la préparation des ressources."}
+	if pid < 0: return {"error": MapperI18n.text("Impossible de démarrer la préparation des ressources.")}
 	return {"path": work, "pid": pid}
 
 static func trial_available(root: String) -> bool:

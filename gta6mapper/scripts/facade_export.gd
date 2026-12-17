@@ -35,7 +35,7 @@ static func collect(doc: MapperDocument) -> Dictionary:
 				var volume := native_oriented(cut, axes.inverse())
 				if volume.is_empty():
 					return {"ids": {}, "count": 0, "args": PackedStringArray(), "rows": PackedStringArray(),
-						"error": "%s · La découpe est inclinée par rapport à la verticale du modèle. Choisis une surface verticale." % model_label}
+						"error": MapperI18n.text("%s · La découpe est inclinée par rapport à la verticale du modèle. Choisis une surface verticale.") % model_label}
 				rows.append("%s\t%s\t%s\t%s\toriented" % [edit.model, model_label, ",".join(matrix), ",".join(coordinates(volume))])
 				continue
 			var values := coordinates(bounds)
@@ -86,11 +86,11 @@ static func pending(root: String) -> bool:
 	return FileAccess.file_exists(root + ADDON_DIR + ADDON_READY)
 
 static func prerequisites(root: String, source: String) -> String:
-	if not FileAccess.file_exists(tool(root)): return "Outil de découpe native introuvable."
-	if not FileAccess.file_exists(source + "/levels.rpf"): return "Archive source introuvable dans le dossier du jeu configuré."
-	if not FileAccess.file_exists(source + "/game_scarlett_master.exe"): return "Exécutable du jeu source introuvable."
+	if not FileAccess.file_exists(tool(root)): return MapperI18n.text("Outil de découpe native introuvable.")
+	if not FileAccess.file_exists(source + "/levels.rpf"): return MapperI18n.text("Archive source introuvable dans le dossier du jeu configuré.")
+	if not FileAccess.file_exists(source + "/game_scarlett_master.exe"): return MapperI18n.text("Exécutable du jeu source introuvable.")
 	if source.replace("\\", "/").simplify_path().to_lower().trim_suffix("/") == (root + TRIAL + "/game").replace("\\", "/").simplify_path().to_lower():
-		return "Indique le dossier source du jeu dans les paramètres du mappeur."
+		return MapperI18n.text("Indique le dossier source du jeu dans les paramètres du mappeur.")
 	return ""
 
 static func run(root: String, source: String, rows: PackedStringArray) -> Dictionary:
@@ -107,8 +107,8 @@ static func run(root: String, source: String, rows: PackedStringArray) -> Dictio
 	var published := DirAccess.rename_absolute(stage, folder + MAPPING_FILE)
 	var notes: String = "\n" + "\n".join(prepared.notes) if not prepared.notes.is_empty() else ""
 	if published != OK:
-		return {"exported": true, "installed": false, "message": "Paquet vérifié et conservé dans %s (%s)." % [stage.get_file(), error_string(published)] + notes}
-	return {"exported": true, "installed": true, "message": "Redémarre avec « Jouer avec le mapping.bat » pour charger les ouvertures." + notes}
+		return {"exported": true, "installed": false, "message": MapperI18n.text("Paquet vérifié et conservé dans %s (%s).") % [stage.get_file(), error_string(published)] + notes}
+	return {"exported": true, "installed": true, "message": MapperI18n.text("Redémarre avec « Jouer avec le mapping.bat » pour charger les ouvertures.") + notes}
 
 static func prepare(root: String, source: String, rows: PackedStringArray, output: String) -> Dictionary:
 	return compile_request(root, source, rows, output, "export-mapper-addon", "")
@@ -155,7 +155,7 @@ static func execute(root: String, args: PackedStringArray, native := "") -> Dict
 	var output := []
 	var code := OS.execute(tool(root) if native.is_empty() else native, args, output, true)
 	var log := str(output[0]).strip_edges() if not output.is_empty() else ""
-	var message := "Outil de découpe natif indisponible ou interrompu."
+	var message := MapperI18n.text("Outil de découpe natif indisponible ou interrompu.")
 	var notes := PackedStringArray()
 	for raw_line in log.split("\n", false):
 		var line := raw_line.strip_edges()
@@ -164,5 +164,5 @@ static func execute(root: String, args: PackedStringArray, native := "") -> Dict
 		elif line.begins_with(NOTE_PREFIX):
 			notes.append(line.trim_prefix(NOTE_PREFIX).hex_decode().get_string_from_utf8())
 		else:
-			print("Export de façade · " + line)
+			print(MapperI18n.text("Export de façade · ") + line)
 	return {"code": code, "message": message, "notes": notes}

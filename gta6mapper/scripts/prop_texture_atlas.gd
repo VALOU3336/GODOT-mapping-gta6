@@ -16,7 +16,7 @@ static func pack(textures: Array[Image], surfaces: Array[Dictionary], solids: Ar
 		images.append(swatch)
 	var layout := find_layout(images)
 	if layout.is_empty():
-		return {"error": "les textures du GLB dépassent la place disponible dans un atlas de 4096 × 4096 sans réduire leur résolution"}
+		return {"error": MapperI18n.text("les textures du GLB dépassent la place disponible dans un atlas de 4096 × 4096 sans réduire leur résolution")}
 	var size: Vector2i = layout.size
 	var remapped := uvs.duplicate()
 	for surface in surfaces:
@@ -25,7 +25,7 @@ static func pack(textures: Array[Image], surfaces: Array[Dictionary], solids: Ar
 		for i in range(surface.start, surface.start + surface.count):
 			var uv := remapped[i]
 			if not uv.is_finite() or uv.x < -0.00001 or uv.y < -0.00001 or uv.x > 1.00001 or uv.y > 1.00001:
-				return {"error": "les coordonnées de texture répétées sortent de la zone prise en charge par l’atlas"}
+				return {"error": MapperI18n.text("les coordonnées de texture répétées sortent de la zone prise en charge par l’atlas")}
 			remapped[i] = (origin + uv.clamp(Vector2.ZERO, Vector2.ONE) * pixels) / Vector2(size)
 	for surface in solids:
 		var tile: int = solid_ids[Color(surface.color, 1.0)]
