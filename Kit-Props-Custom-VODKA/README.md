@@ -4,6 +4,10 @@ Tu as reçu un dossier `Mon mapping - Export` ? Suis le [guide du nouveau PC](..
 
 Ce kit prépare la **caisse Kenney** seule ou avec le **seau** et le **panneau directionnel** en mode Histoire. Il accepte les copies d’origine de VODKA identifiées par leur empreinte dans `Commun.ps1` et les fichiers Xbox Series **1.0.2.1** déjà installés. Il génère la géométrie, les trois niveaux de détail, la texture et la collision à partir des fichiers présents sur le PC. Le port installé et les fichiers d’origine sont ouverts en lecture. [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
 
+## VODKA 0.9.1
+
+Pour les props en streaming sur Xbox 1.0.2.1, suis le [guide 0.9.1](../docs/28_VODKA_091.md). Les commandes historiques ci-dessous concernent les anciens profils.
+
 ## Prérequis
 
 - Windows x64 et Node.js accessible avec `node --version`. [Télécharger Node.js](https://nodejs.org/download/).

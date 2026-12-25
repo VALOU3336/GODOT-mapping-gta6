@@ -126,6 +126,11 @@ if ($ChargeurDuKit -and (Get-Content -LiteralPath $mapping -TotalCount 1) -ceq '
         }
     }
 }
+if ($withStreaming -and (Test-Vodka091 $config.vodkaSha256)) {
+    Sync-Vodka091 $trial $config
+    Start-Vodka091 $trial $config -SaveSource $ProfilSource -CheckOnly:$VerificationSeule
+    return
+}
 if ($VerificationSeule) { Write-Output "Fichiers, archive et executable verifies : $trial"; return }
 
 $journalMapping = Join-Path $plugins 'CustomMap/MapLoader.log'

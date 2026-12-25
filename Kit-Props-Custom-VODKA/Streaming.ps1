@@ -1,5 +1,7 @@
-﻿$ProfilStreaming = 'vodka-vise-xbox-1.0.2.1'
+﻿. (Join-Path $PSScriptRoot 'Vodka091.ps1')
+$ProfilStreaming = 'vodka-vise-xbox-1.0.2.1'
 $VersionsPortStreaming = [ordered]@{
+    'B9DF5FB8354F0C940C2549E86C330996F026F0B571927F3E58C8B7A2148AA346' = @{ version = '0.9.1'; facades = $false }
     '19043E468089703B21F64EFF8963138685CE194F60EF6ED1F82B6B791FE1E037' = @{ version = '0.5.5'; facades = $true }
     'A9E9DE63B5BA54604B1FAD86ADB5F776DAC4CED64834AC7D458F73F0EDE126BE' = @{ version = '0.7.6'; facades = $false }
 }
@@ -9,7 +11,7 @@ $ModulesStreaming = [ordered]@{
     'vise_core.dll' = @('vise_core.dll', '45745D771DB08738CE2C3B02765139205C3A1AF18E705F8E17E80CB850B65C30')
     'plugins/vise-vfs.asi' = @('vise-vfs.asi', '70E479F9AB52779BFFC76D3B5CB906F4AF508123689F19CA54C4F24B47839401')
     'modules/mapper-vise-bootstrap.dll' = @('mapper-vise-bootstrap.dll', '13A2C00483D1EC1D0A73DD960119A59CE43948C1C995318E75731ACCC864FD4B')
-    'modules/MapLoader.asi' = @('MapLoader.asi', '5F246333454134BE1C692D7051518D6BE659892A697A4C401692878E3E3E8C06')
+    'modules/MapLoader.asi' = @('MapLoader.asi', 'DC0066780809D7A9D7FF432FEE344CA8F8715A076670070D1B2069DCF34F91AC')
     'modules/ViceHook.dll' = @('ViceHook.dll', 'D571AABB9C8A4484B10B4F12C00E023DBA1FB975E47DBE9B6AC34BFC93E2C284')
     'profiles/1.0.2.1.json' = @('1.0.2.1.json', '4716AFF968E8541F5920D983673C901961A6A1DB96353110E928FF70D6BDFA22')
     'profiles/natives.1.0.2.1.json' = @('natives.1.0.2.1.json', '2AE5631F14F1C71BA3309EC6371226841128AF288C10C6068C3819B2E24E15FD')
@@ -257,6 +259,7 @@ function Nouveau-BacStreaming($Bundle, [string] $Jeu, [string] $Port, [string] $
             mapping = $Bundle.entries['mapping.rmp'].sha256
         }
     }
+    if (Test-Vodka091 $empreintePort) { Sync-Vodka091 $pending $receipt -Create }
     $receipt | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $pending 'essai.json') -Encoding UTF8
     [IO.Directory]::Move($pending, $final)
     return $final
@@ -267,7 +270,7 @@ function Verifier-RuntimeStreaming($Config, [string] $Trial) {
         throw 'Parametres du bac de streaming incompatibles.'
     }
     $currentLoader = $ModulesStreaming['modules/MapLoader.asi'][1]
-    if ($Config.hashes.loader -isnot [string] -or $Config.hashes.loader -cnotin @($currentLoader, $EmpreinteChargeurStreamingPrecedent)) {
+    if ($Config.hashes.loader -isnot [string] -or $Config.hashes.loader -cnotin @($currentLoader, $EmpreinteChargeurStreamingPrecedent, '5F246333454134BE1C692D7051518D6BE659892A697A4C401692878E3E3E8C06')) {
         throw 'Empreinte du chargeur de streaming inconnue.'
     }
     $exe = Join-Path $Trial 'vodka.exe'

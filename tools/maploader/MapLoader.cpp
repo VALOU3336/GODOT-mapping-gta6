@@ -43,6 +43,8 @@ void log(std::string_view text, bool notification = false) {
     if (file) file << GetTickCount64() << ' ' << line << '\n';
 }
 
+#include "NacreLights.h"
+
 struct Game {
     struct Door {
         EntityRef ref;
@@ -283,6 +285,9 @@ void script_main() {
     Runtime runtime;
     Game game;
     Source source(folder);
+    NacreLights lighting;
+    const bool can_light = nativeExists(0xF206D80B2D261FB3ull);
+    log(can_light ? "Nacre lighting available" : "Nacre lighting unavailable");
     log("ready; F7 toggles the exported map");
     ULONGLONG next_poll = 0, next_tick = 0;
     auto previous = GetTickCount64();
@@ -290,18 +295,22 @@ void script_main() {
         const auto now = GetTickCount64();
         if (now >= next_poll) {
             source.poll(runtime);
+            lighting.read_levels(folder / L"Nacre.txt");
             next_poll = now + 1000;
         }
         if (toggle_requested) {
             toggle_requested = false;
             runtime.toggle();
+            lighting.clear();
             log(runtime.enabled() ? "exported map enabled" : "restoring original map", true);
         }
         if (now >= next_tick || !game.doors.empty()) {
+            if (now >= next_tick) lighting.clear();
             const auto player = PLAYER::PLAYER_PED_ID();
             if (player.valid() && ENTITY::DOES_ENTITY_EXIST(player)) {
                 const auto at = point(ENTITY::GET_ENTITY_COORDS(player, FALSE));
                 if (now >= next_tick) runtime.tick(game, at);
+                if (now >= next_tick && can_light && valid(at)) lighting.refresh(runtime, at);
                 if (runtime.enabled() && !game.doors.empty()) {
                     game.update_doors(at, (std::min)(float(now - previous) * .001f, .10f));
                 }
@@ -309,7 +318,8 @@ void script_main() {
             if (now >= next_tick) next_tick = now + 200;
         }
         previous = now;
-        WAIT(game.doors.empty() ? 200 : 20);
+        lighting.draw();
+        WAIT(lighting.visible() ? 0 : (game.doors.empty() ? 200 : 20));
     }
 }
 

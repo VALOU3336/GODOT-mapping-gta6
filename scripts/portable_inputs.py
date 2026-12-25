@@ -9,6 +9,10 @@ import urllib.request
 
 GODOT = "https://github.com/godotengine/godot-builds/releases/download/4.3-stable/"
 FILES = {
+    "mapper-runtime.zip": ("https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.0/GTA6-Mapper-Windows-3.3.0.zip",
+        "sha256", "81deae91e92171dcb1f9eb87a8fb8ba47bc6e7362df7cb2256b70f01e0d9c70c"),
+    "vicehook-sdk.zip": ("https://github.com/0x000NULL/vicehook/releases/download/v0.6.0/ViceHook-0.6.0-windows-x64.zip",
+        "sha256", "717fa1bf4f202a6151f2bfa63db7b0345f272ff5436de17c91b3b4b40eaae1f8"),
     "Godot_v4.3-stable_win64.exe.zip": (GODOT + "Godot_v4.3-stable_win64.exe.zip",
         "sha512", "ad09b7e19949327700dfbe64e35880a2a08091c0751277f5cc21b915e5df9b4fe93fb43c50d6bdfb9d16b46168592491aa698e0d2dbe9f92132e163dd77b97e1"),
     "Godot_v4.3-stable_export_templates.tpz": (GODOT + "Godot_v4.3-stable_export_templates.tpz",

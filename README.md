@@ -1,17 +1,19 @@
-# GODOT-mapping-gta6
+# GTA 6 Mapper 3.3.2
 
-Sources de **GTA6 Mapper 3.3.0**, l’éditeur Godot de mappings pour GTA VI. L’éditeur permet de placer des props, de modifier des éléments existants et d’exporter les placements et les ouvertures compatibles vers un dossier.
+Éditeur Godot pour placer des objets, importer des GLB et exporter un mapping GTA VI. Interface en français et en anglais, pour Windows x64.
 
-## Version portable FR / EN
+## [Télécharger la version 3.3.2](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.3.2)
 
-Télécharge [GTA 6 Mapper v3.3.1](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.3.1). Le nouvel export Windows x64 est un EXE unique. Le bouton **FR / EN** garde le choix pour le prochain lancement. Voir le [guide portable](docs/27_PORTABLE.md) pour préparer la carte à partir de ta propre installation compatible ainsi que la liste des fonctions et composants avancés non livrés avec l’éditeur.
+| Objectif | Téléchargement |
+| --- | --- |
+| Ouvrir directement l’éditeur | [EXE autonome](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.2/GTA.6.Mapper.exe) |
+| Installer l’éditeur compilé, le PCK et tous les outils dans un dossier | [ZIP Windows](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.2/GTA6-Mapper-Windows-3.3.2.zip) |
+| Jouer à un mapping déjà exporté | [Kit VODKA](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.2/Kit-Props-Custom-VODKA-3.3.2.zip) |
+| Modifier et recompiler le Mapper | [Code source](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.2/GTA6-Mapper-Source-3.3.2.zip) |
 
-## Télécharger l’ancienne version 3.3.0
+Les deux éditions incluent le kit. Vérifie les fichiers non signés avec [SHA256SUMS.txt](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.2/SHA256SUMS.txt). Pour le ZIP, décompresse le dossier entier et ouvre **Lancer le Mapper.bat**. Pour l’EXE autonome, le bouton **↗** ouvre le dossier de travail. [Guide portable et compilation](docs/27_PORTABLE.md).
 
-- **GTA6 Mapper pour Windows** · Décompresse le ZIP et ouvre **Lancer le Mapper.bat**.
-- **Kit Props Custom pour VODKA** · Décompresse le ZIP entier. Il contient le dossier `bin/`, le guide et un mapping d’exemple à essayer avec ton VODKA d’origine.
-
-[Ouvrir les téléchargements de la version 3.3.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.3.0)
+Le [profil VODKA 0.9.1](docs/28_VODKA_091.md) prend en charge les paquets de props en streaming testés avec le jeu Xbox Series 1.0.2.1. Il reprend les réglages graphiques et sépare les sauvegardes. Le jeu et le port sont à fournir localement. Les remplacements de façades en streaming utilisent toujours la 0.5.5.
 
 ## Exporter ou jouer sur un nouveau PC
 
@@ -69,7 +71,7 @@ Cette section sert à afficher la carte dans GTA6 Mapper pour éditer un projet.
 
 Une installation fraîche affiche **Carte non préparée** et quelques aperçus locaux tant que le fond et les modèles n’ont pas été générés. Les journaux de jeu concernent les tests en mode Histoire.
 
-Avec le ZIP Windows 3.3.0 mis à jour, décompresse l’archive dans un dossier où tu peux écrire et ouvre **Lancer le Mapper.bat**. Dans **Outils → Paramètres**, renseigne le dossier de ton jeu Xbox Series 1.0.2.1, celui qui contient `levels.rpf`, puis valide. Choisis ensuite **Outils → Préparer la carte**. Le ZIP contient OpenRAGE et Python, utilisés pour générer le fond et ses secteurs en local. Au premier lancement, prévois quelques Gio libres ainsi que le temps de construire l’index. Attends **Préparation de la carte terminée** avant de fermer le Mapper.
+Avec le ZIP Windows 3.3.2, décompresse l’archive dans un dossier où tu peux écrire et ouvre **Lancer le Mapper.bat**. Dans **Outils → Paramètres**, renseigne le dossier de ton jeu Xbox Series 1.0.2.1, celui qui contient `levels.rpf`, puis valide. Choisis ensuite **Outils → Préparer la carte**. Le ZIP contient OpenRAGE et Python, utilisés pour générer le fond et ses secteurs en local. Au premier lancement, prévois quelques Gio libres ainsi que le temps de construire l’index. Attends **Préparation de la carte terminée** avant de fermer le Mapper.
 
 Les prérequis et commandes ci-dessous servent à préparer le fond depuis une copie des sources.
 

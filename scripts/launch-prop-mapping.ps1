@@ -36,6 +36,7 @@ if (!(Test-Path -LiteralPath $prepare -PathType Leaf) -or !(Test-Path -LiteralPa
 . (Join-Path $kit 'Commun.ps1')
 
 $configPath = Join-Path $env:APPDATA 'app.skuza.vodka/launcher-config.json'
+if ($env:VODKA_LAUNCHER_CONFIG) { $configPath = $env:VODKA_LAUNCHER_CONFIG }
 $launcher = if (Test-Path -LiteralPath $configPath -PathType Leaf) { Get-Content -Raw -Encoding UTF8 -LiteralPath $configPath | ConvertFrom-Json }
 if ($Port -and $Vodka) { throw 'Choisis un seul chemin vers VODKA.' }
 if ($Port) { $Vodka = $Port }

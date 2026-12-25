@@ -53,6 +53,14 @@ public:
     }
 
     bool enabled() const { return enabled_; }
+    template<class Visitor>
+    void visit_streamed_props(Visitor visit) const {
+        if (!enabled_) return;
+        for (const auto& state : states_) {
+            const auto& s = state.entry.spawn;
+            if (state.created.valid() && !state.destroyed && s && s->prop) visit(*s);
+        }
+    }
     void toggle() {
         enabled_ = !enabled_;
         if (enabled_) for (auto& state : states_) state.retry_at = 0;

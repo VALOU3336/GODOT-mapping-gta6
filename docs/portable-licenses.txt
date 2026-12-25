@@ -30,3 +30,7 @@ Grand Theft Auto and GTA are trademarks of their respective owner. This editor
 contains no game executable, game archive, VODKA distribution or prepared map.
 
 Independent community project, not affiliated with Rockstar Games or Take-Two Interactive.
+
+The included Kit-Props-Custom-VODKA/licences folder contains the OpenRAGE,
+ViceHook and VISE notices for the runtime dependencies from Mapper v3.3.0.
+MapLoader sources and build scripts accompany the v3.3.2 source archive.

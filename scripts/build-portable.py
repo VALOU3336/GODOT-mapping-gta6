@@ -1,5 +1,5 @@
 """Build the standalone Windows Mapper from this checkout and verified upstream packages.
-No game, port binary, developer cache or old Mapper distribution is used.
+Uses pinned runtime tools from the 3.3.0 release. No game files or VODKA binaries.
 """
 import argparse
 import hashlib
@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import zipfile
 
+from release_kit import make_kit, package_windows
 from portable_inputs import FILES, verified, hash_path
 from mapper_windows_icon import icon_images, replace as set_windows_icon, verify as verify_windows_icon
 
@@ -54,7 +55,7 @@ def pack(deps, stage):
     mapper = {
         file: (ROOT / file).read_bytes() for file in (
             "tools/mapper_assets.py", "scripts/launch-prop-mapping.ps1",
-            "docs/27_PORTABLE.md", "docs/portable-licenses.txt",
+            "docs/27_PORTABLE.md", "docs/28_VODKA_091.md", "docs/portable-licenses.txt",
         )
     }
     mapper.update(select(deps, "python.zip", "", PY_FILES, "tools/python/"))
@@ -66,6 +67,9 @@ def pack(deps, stage):
         "licences/Godot-COPYRIGHT.txt": deps["godot-copyright.txt"].read_bytes(),
         "licences/ViceMenu-source-MIT.txt": deps["vicemenu-MIT.txt"].read_bytes(),
     })
+    mapper.update(make_kit(deps, stage))
+    if len(mapper) > 200 or any(len(d) > 110 * 1024 * 1024 for d in mapper.values()):
+        raise ValueError("Portable payload exceeds extraction limits")
     for name in mapper:
         if not re.fullmatch(r"[a-zA-Z0-9._/-]+", name) or ".." in name:
             raise RuntimeError(f"Unexpected payload path: {name}")
@@ -80,6 +84,7 @@ def pack(deps, stage):
     }, sort_keys=True), encoding="utf-8")
     print("Portable payload (" + str(len(mapper)) + " files):")
     print("\n".join(sorted(mapper)))
+    return mapper
 
 def configure_icon(stage, release, icon):
     set_windows_icon(release, icon)
@@ -127,14 +132,21 @@ def main():
         shutil.copytree(ROOT / "gta6mapper", stage / "gta6mapper",
                         ignore=shutil.ignore_patterns(".godot", "cache", "portable.zip", "portable-index.json"))
         godot, release = prepare_godot(deps, stage)
+        (godot.parent / "._sc_").touch()
         if icon: configure_icon(stage, release, icon)
         shutil.copy2(ROOT / "scripts/launch-prop-mapping.ps1", stage / "scripts/launch-prop-mapping.ps1")
-        pack(deps, stage)
+        payload = pack(deps, stage)
         binary = stage / "build" / output.name
         run(godot, stage, env, "--editor", "--import")
         if args.test:
             for test in TESTS:
                 run(godot, stage, env, "--script", f"res://tests/{test}.gd", "--", "--test-mode", "--no-live")
+        split = stage / "build" / "GTA6Mapper.exe"
+        if split == binary:
+            raise ValueError("Choose a distinct name for the standalone executable")
+        run(godot, stage, env, "--export-release", "GTA6 Mapping", str(split))
+        if icon: verify_windows_icon(split, icon)
+        package_windows(output.parent, split, payload)
         run(godot, stage, env, "--export-release", "GTA6 Mapper Portable", str(binary))
         if not binary.is_file() or binary.with_suffix(".pck").exists():
             raise RuntimeError("Single-file export did not produce an embedded pack.")

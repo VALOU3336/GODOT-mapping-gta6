@@ -8,11 +8,14 @@ const MAX_STREAM_FILES := 128
 const MAX_PACKAGE_BYTES := 512 * 1024 * 1024
 const REGISTRY_COUNT := 3
 const COLLISION_VOLUMES := 16
+const FULL_UV := "prop_am_gate_res_06a_frame"
 const MATERIALS := [
 	"prop_am_aircon_s_01a",
 	"prop_barrier_windsock_01a",
 	"prop_am_gauge_pressure_01a",
 	"prop_am_desk_office_14a",
+	# Full two-dimensional UVs on all three streaming levels.
+	FULL_UV,
 ]
 
 static func native_tool(root: String) -> String:
@@ -55,7 +58,7 @@ static func prepare(root: String, game: String, staging: String, data: Dictionar
 			if not FileAccess.file_exists(snapshot):
 				if DirAccess.copy_absolute(file, snapshot) != OK or FileAccess.get_sha256(snapshot) != digest:
 					return {"error": MapperI18n.text("%s · Impossible de figer le GLB source pour cet export.") % placement.label}
-			var donor_name := MATERIALS[1] if model == MapperCustomProps.SAMPLE else MATERIALS[0]
+			var donor_name := MATERIALS[1] if model == MapperCustomProps.SAMPLE else FULL_UV
 			var donor: Dictionary = materials.get(donor_name, {})
 			for profile: Dictionary in profiles:
 				if profile.preferred == digest and materials.has(profile.name):
