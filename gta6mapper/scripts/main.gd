@@ -17,6 +17,7 @@ var assets: MapperAssetStore
 var world: MapperWorldStream
 var live_world: MapperLiveWorld
 var world_tools: MapperWorldTools
+var plot_tools: MapperPlotTools
 var cam: MapperNavigation
 var view: SubViewport
 var canvas: SubViewportContainer
@@ -181,8 +182,10 @@ func start_editor(first_start := false) -> void:
 	assets.ready_model.connect(_model_ready)
 	assets.message.connect(status)
 	world_tools = MapperWorldTools.new(self)
+	plot_tools = MapperPlotTools.new(self)
 	build_ui()
 	build_world()
+	plot_tools.attach()
 	world_tools.attach()
 	refresh_catalogue()
 	refresh_objects()
@@ -321,7 +324,7 @@ func build_ui() -> void:
 	menu(header, MapperI18n.text("Projet"), [MapperI18n.text("Nouveau"), MapperI18n.text("Ouvrir…"), MapperI18n.text("Enregistrer"), MapperI18n.text("Enregistrer sous…"), MapperI18n.text("Importer placements…"), MapperI18n.text("Exporter vers le jeu"), MapperI18n.text("Reprendre l’autosauvegarde"), MapperI18n.text("Exporter vers un dossier…")], project_action)
 	menu(header, MapperI18n.text("Édition"), [MapperI18n.text("Annuler la dernière modification"), MapperI18n.text("Rétablir"), MapperI18n.text("Tout sélectionner"), MapperI18n.text("Dupliquer"), MapperI18n.text("Supprimer"), MapperI18n.text("Aligner X"), MapperI18n.text("Aligner Y"), MapperI18n.text("Aligner Z"), MapperI18n.text("Créer une rangée…")], edit_action)
 	menu(header, MapperI18n.text("Vue"), [MapperI18n.text("Cadrer la sélection"), MapperI18n.text("Vue de dessus"), "Perspective", MapperI18n.text("Zone de test"), MapperI18n.text("Vue d’ensemble"), MapperI18n.text("Aller aux coordonnées…"), MapperI18n.text("Ajouter un repère"), MapperI18n.text("Repères…")], view_action)
-	menu(header, MapperI18n.text("Monde"), [MapperI18n.text("Objets ajoutés"), MapperI18n.text("Sélection du monde"), MapperI18n.text("Édition géométrique"), MapperI18n.text("Modifications du monde…"), MapperI18n.text("Calques du monde…"), MapperI18n.text("Comparer avec l’original"), MapperI18n.text("Ajouter un bloc intérieur…")], world_tools.action)
+	menu(header, MapperI18n.text("Monde"), [MapperI18n.text("Objets ajoutés"), MapperI18n.text("Sélection du monde"), MapperI18n.text("Édition géométrique"), MapperI18n.text("Modifications du monde…"), MapperI18n.text("Calques du monde…"), MapperI18n.text("Comparer avec l’original"), MapperI18n.text("Ajouter un bloc intérieur…"), MapperI18n.text("Vider la parcelle…")], world_tools.action)
 	menu(header, MapperI18n.text("Outils"), [MapperI18n.text("Exemple validé"), MapperI18n.text("Préparer la carte"), MapperI18n.text("Paramètres…"), MapperI18n.text("Diagnostics du jeu"), MapperI18n.text("Mesurer une distance"), MapperI18n.text("Aide et raccourcis"), MapperI18n.text("Préparer le détail autour de la caméra"), MapperI18n.text("SixNG : préparer une zone…")], tools_action)
 	button("FR / EN", header, language_dialog, MapperI18n.text("Langue / Language"))
 	if MapperPortable.enabled():
@@ -847,6 +850,7 @@ func favourite_selected() -> void:
 
 func start_place() -> void:
 	if chosen.is_empty(): return
+	plot_tools.cancel()
 	placing_block = Vector3.ZERO
 	if world_tools.mode != 0: world_tools.set_mode(0)
 	placing = true
@@ -858,6 +862,7 @@ func start_place() -> void:
 
 func prepare_block(size: Vector3, caption: String) -> void:
 	if world_tools.mode != 0: world_tools.set_mode(0)
+	plot_tools.cancel()
 	placing_block = size
 	block_caption = caption
 	placing = true
@@ -1189,6 +1194,10 @@ func canvas_input(ev: InputEvent) -> void:
 		if ev.alt_pressed:
 			cam.orbiting = true
 			return
+		if plot_tools.framing:
+			plot_tools.click(ev.position)
+			canvas.accept_event()
+			return
 		if measure_mode:
 			var point = surface_point(ev.position)
 			if measure_first == null:
@@ -1245,6 +1254,7 @@ func canvas_input(ev: InputEvent) -> void:
 		if cam.panning: cam.pan_by(ev.relative)
 		elif cam.orbiting: cam.rotate_by(ev.relative)
 		elif gizmo.drag_axis >= 0: update_drag(ev.position)
+		elif plot_tools.framing: plot_tools.hover(ev.position)
 		elif placing:
 			var p = surface_point(ev.position)
 			if snap_check.button_pressed:
@@ -1306,6 +1316,7 @@ func _input(ev: InputEvent) -> void:
 			placing = false
 			measure_mode = false
 			ghost.visible = false
+			plot_tools.cancel()
 			if world_tools.mode != 0: world_tools.set_mode(0)
 		if ev.ctrl_pressed:
 			if focus is LineEdit or focus is TextEdit: return
@@ -1609,6 +1620,15 @@ func export_game(destination: String = "") -> void:
 		ready.confirmed.connect(start_facade_export.bind(PackedStringArray(), 0, {}, "", ""))
 		ready.popup_centered()
 		return
+	if plot_tools.worker != null:
+		status(MapperI18n.text("L’analyse de la parcelle est en cours."))
+		return
+	var has_plot := not doc.enabled_plots().is_empty()
+	if has_plot:
+		var plot_problem := MapperPlotExport.prerequisites(workspace, MapperPaths.game())
+		if not plot_problem.is_empty():
+			show_export_result(MapperI18n.text("Export refusé"), MapperI18n.text("Une parcelle est à vider. ") + plot_problem)
+			return
 	var batch := FacadeExport.collect(doc)
 	if not str(batch.error).is_empty():
 		show_export_result(MapperI18n.text("Export refusé"), batch.error)
@@ -1619,26 +1639,31 @@ func export_game(destination: String = "") -> void:
 			show_export_result(MapperI18n.text("Export refusé"), prerequisite)
 			return
 	var out := workspace + "/mods/CustomMap"
-	var nearby := live_world.world_records if live_world != null else {}
+	var nearby := live_world.export_records() if live_world != null else {}
 	var data := MapperRuntimeExport.build(doc, cat.by_name, nearby, batch.ids, true)
 	if not str(data.error).is_empty():
 		show_export_result(MapperI18n.text("Export refusé"), str(data.error))
 		return
+	data.plan = MapperPlotExport.build_plan(doc, data, assets.bounds)
+	data.server = MapperPaths.server()
+	data.project_id = doc.project_id
 	var prop_count: int = data.props.size()
-	if prop_count > 0 or int(batch.count) > 0:
+	if prop_count > 0 or int(batch.count) > 0 or has_plot:
 		var folder := destination if portable else workspace + "/exports"
 		if DirAccess.make_dir_recursive_absolute(folder) != OK:
 			show_export_result(MapperI18n.text("Export refusé"), MapperI18n.text("Impossible de créer le dossier d’export."))
 			return
 		var dialog := make_dialog(MapperI18n.text("Exporter le mapping et ses ressources"))
 		var details := MapperI18n.text("%d placements natifs · %d props personnalisés · %d ouvertures") % [data.placements.size(), prop_count, batch.count]
+		details += plan_summary(data.plan) + export_warnings(data)
 		if not data.skipped.is_empty(): details += MapperI18n.text("\n\nÉléments réservés au projet\n") + "\n".join(data.skipped)
 		dialog.get_ok_button().text = MapperI18n.text("Exporter")
 		dialog.add_cancel_button(MapperI18n.text("Annuler"))
 		dialog.canceled.connect(dialog.queue_free)
 		var project_name: String = doc.path.get_file().get_basename()
 		if batch.rows.is_empty():
-			dialog.dialog_text = details + "\nLes props sont streamés avec les archives de jeu déjà installées."
+			dialog.dialog_autowrap = true
+			dialog.dialog_text = details + ("\n" + MapperI18n.text("Les props sont streamés avec les archives de jeu déjà installées.") if prop_count > 0 else "")
 			dialog.confirmed.connect(start_folder_export.bind(folder, batch.rows, data.duplicate(true), project_name, not portable))
 		else:
 			var content := VBoxContainer.new()
@@ -1648,6 +1673,10 @@ func export_game(destination: String = "") -> void:
 			content.add_child(summary)
 			var streaming := CheckBox.new()
 			streaming.text = MapperI18n.text("Streamer les façades (expérimental)")
+			if has_plot:
+				streaming.button_pressed = true
+				streaming.disabled = true
+				streaming.tooltip_text = MapperI18n.text("Obligatoire quand une parcelle est à vider.")
 			content.add_child(streaming)
 			var storage := Label.new()
 			storage.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1662,7 +1691,7 @@ func export_game(destination: String = "") -> void:
 			dialog.confirmed.connect(func(): start_folder_export(folder, batch.rows, export_data, project_name, not portable, streaming.button_pressed))
 		dialog.popup_centered(Vector2i(610, 245))
 		return
-	var empty_export := int(data.count) == 0 and int(batch.count) == 0
+	var empty_export: bool = int(data.count) == 0 and int(batch.count) == 0 and (not portable or data.plan.rows.is_empty())
 	var current := workspace.path_join(FolderExport.CURRENT)
 	var active_resources := FileAccess.file_exists(current) and FileAccess.get_file_as_string(current).strip_edges() != "placements"
 	var remove_facades := not portable and (FacadeExport.active(workspace) or active_resources)
@@ -1681,6 +1710,11 @@ func export_game(destination: String = "") -> void:
 		confirm.dialog_text += MapperI18n.text("\nCet export vide retire la carte actuellement exportée.")
 	elif remove_facades:
 		confirm.dialog_text += MapperI18n.text("\nLe paquet d’ouvertures du précédent export sera désactivé.")
+	confirm.dialog_autowrap = true
+	if portable: confirm.dialog_text += plan_summary(data.plan)
+	elif not data.plan.rows.is_empty():
+		confirm.dialog_text += MapperI18n.text("\nCet export rapide ne corrige pas l’occlusion du jeu. Utilise Projet > « Exporter vers un dossier… » pour l’inclure.")
+	confirm.dialog_text += export_warnings(data)
 	if not data.skipped.is_empty():
 		confirm.dialog_text += MapperI18n.text("\n\n%d élément(s) restent dans le projet JSON.") % data.skipped.size()
 		for i in mini(9, data.skipped.size()):
@@ -1700,6 +1734,19 @@ func export_game(destination: String = "") -> void:
 		confirm.confirmed.connect(func(): export_placements(data, out, remove_facades))
 	confirm.popup_centered(Vector2i(610, 300))
 
+func plan_summary(plan: Dictionary) -> String:
+	var text := ""
+	if int(plan.plots) > 0: text += MapperI18n.text("\n%d parcelle(s) à vider dans les fichiers du jeu.") % plan.plots
+	if int(plan.deletions) + int(plan.volumes) > 0:
+		text += MapperI18n.text("\nOcclusion corrigée automatiquement autour de %d objet(s) ajouté(s) et %d objet(s) d’origine retiré(s).") % [plan.volumes, plan.deletions]
+	if int(plan.unknown) > 0:
+		text += MapperI18n.text("\n%d objet(s) ajouté(s) sans dimensions connues : leur occlusion ne sera pas corrigée. Attends leur aperçu 3D, puis exporte.") % plan.unknown
+	return text
+
+func export_warnings(data: Dictionary) -> String:
+	if data.warnings.is_empty(): return ""
+	return MapperI18n.text("\n\nÀ savoir avant d’exporter") + "\n• " + "\n• ".join(data.warnings)
+
 func start_folder_export(destination: String, rows: PackedStringArray, data: Dictionary, project_name: String, activate_locally := false, stream_facades := false) -> void:
 	if facade_worker != null: return
 	facade_worker = Thread.new()
@@ -1709,6 +1756,7 @@ func start_folder_export(destination: String, rows: PackedStringArray, data: Dic
 		show_export_result(MapperI18n.text("Export refusé"), error_string(started))
 		return
 	status(MapperI18n.text("Préparation du dossier de mapping…"))
+	await get_tree().process_frame
 	while facade_worker.is_alive(): await get_tree().process_frame
 	var result: Dictionary = facade_worker.wait_to_finish()
 	facade_worker = null
@@ -1721,6 +1769,7 @@ func start_folder_export(destination: String, rows: PackedStringArray, data: Dic
 	status(MapperI18n.text("Paquet exporté · ") + str(result.path))
 	if shutting_down: return
 	var dialog := make_dialog(MapperI18n.text("Paquet de mapping exporté"))
+	dialog.dialog_autowrap = true
 	dialog.dialog_text = str(result.path)
 	if not result.notes.is_empty(): dialog.dialog_text += "\n\n" + "\n".join(result.notes)
 	dialog.add_button(MapperI18n.text("Ouvrir le dossier"), true, "open_folder")
@@ -1765,6 +1814,7 @@ func show_export_result(title: String, message: String) -> void:
 	status(title)
 	if shutting_down: return
 	var result := make_dialog(title)
+	result.dialog_autowrap = true
 	result.dialog_text = message
 	result.popup_centered(Vector2i(610, 230))
 
@@ -1825,6 +1875,7 @@ func tools_action(index: int) -> void:
 		2: settings_dialog()
 		3: diagnostics_dialog()
 		4:
+			plot_tools.cancel()
 			measure_mode = true
 			measure_first = null
 			placing = false
@@ -1845,6 +1896,8 @@ func new_project() -> void:
 	doc.objects.clear()
 	doc.world_edits.clear()
 	doc.world_layers.clear()
+	doc.plots.clear()
+	doc.project_id = MapperDocument.new_project_id()
 	doc.selection.clear()
 	world_tools.reset_selection()
 	world_tools.sync()
@@ -1995,6 +2048,12 @@ func settings_dialog() -> void:
 	var game = LineEdit.new()
 	game.text = MapperPaths.game()
 	v.add_child(game)
+	label(MapperI18n.text("Dossier des ressources du serveur VI MP · facultatif"), v)
+	var server = LineEdit.new()
+	server.text = MapperPaths.server()
+	server.placeholder_text = MapperI18n.text("Exemple : D:\\Serveur\\resources")
+	server.tooltip_text = MapperI18n.text("L’export reprend les fichiers du jeu déjà modifiés par tes autres ressources, pour que deux mappings d’un même quartier s’additionnent.")
+	v.add_child(server)
 	label(MapperI18n.text("Exécutable Python 3 · pour préparer les modèles"), v)
 	var python = LineEdit.new()
 	python.text = MapperPaths.python()
@@ -2031,6 +2090,10 @@ func settings_dialog() -> void:
 		apply_graphics()
 		cfg.set_value("paths", "game", game.text.strip_edges())
 		cfg.set_value("paths", "python", python.text.strip_edges())
+		var resources: String = server.text.strip_edges()
+		cfg.set_value("paths", "server", resources)
+		if not resources.is_empty() and not DirAccess.dir_exists_absolute(resources):
+			show_export_result(MapperI18n.text("Paramètres"), MapperI18n.text("Le dossier des ressources du serveur n’existe pas : ") + resources)
 		cfg.set_value("live", "enabled", auto_detail.button_pressed)
 		cfg.set_value("live", "radius", detail_radius.value)
 		cfg.set_value("live", "radius_profile", 1)
@@ -2172,7 +2235,7 @@ func shutdown() -> void:
 	assets.stop_catalogue()
 	assets.stop_thumbnail_fill()
 	if live_world != null: live_world.begin_shutdown()
-	while facade_worker != null or world.worker != null or assets.worker != null or (live_world != null and live_world.importing()):
+	while facade_worker != null or plot_tools.worker != null or world.worker != null or assets.worker != null or (live_world != null and live_world.importing()):
 		await get_tree().process_frame
 	if live_world != null: live_world.release_graphics()
 	for item in world.loaded.values(): item.node.queue_free()

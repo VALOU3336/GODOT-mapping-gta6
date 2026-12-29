@@ -18,6 +18,9 @@ func original(doc: MapperDocument, model: String, label: String, point: Vector3)
 	doc.world_edits[id] = MapperWorldEdit.make_record(model, label, transform)
 	return id
 
+func palm_edit_id(edit: Dictionary) -> String:
+	return MapperWorldEdit.identity(edit.model, MapperWorldEdit.unpack_transform(edit.origin))
+
 func run() -> void:
 	var doc := MapperDocument.new()
 	var catalogue := MapperCatalogue.new()
@@ -70,6 +73,50 @@ func run() -> void:
 		Transform3D(Basis.IDENTITY, Vector3(-1172.66, 0.937062, -214.513779)))}}
 	var ambiguous := MapperRuntimeExport.build(doc, catalogue.by_name, nearby)
 	check(ambiguous.masks == 0 and ambiguous.skipped.size() == 3, "warn before masking two indistinguishable live instances")
+	var twins := MapperDocument.new()
+	var twin_records := {}
+	for x in [10.0, 10.1]:
+		var id := original(twins, "d14bcc1d", "veg_pot_areca_palm_sml_01.#ft", Vector3(x, 20, 1))
+		twins.world_edits[id].removed = true
+		twin_records[id] = {"id": id, "base": twins.world_edits[id]}
+	var twin_export := MapperRuntimeExport.build(twins, catalogue.by_name, twin_records)
+	check(twin_export.masks == 2 and twin_export.skipped.is_empty() and twin_export.warnings.is_empty(),
+		"two deleted twins 10 cm apart are both exported")
+	check(twin_export.package.count(" 0.900000") == 2, "a deleted twin does not shrink the radius")
+	twins.world_edits[twin_records.keys()[1]].layer = "Pause"
+	twins.world_layers.Pause = false
+	var one_twin := MapperRuntimeExport.build(twins, catalogue.by_name, twin_records)
+	check(one_twin.masks == 0 and one_twin.skipped.size() == 1, "a twin kept in the world is still protected")
+	check(export.warnings.size() == 1 and MapperRuntimeExport.build(MapperDocument.new(), catalogue.by_name).warnings.is_empty(),
+		"deletions exported without their loaded surroundings are reported")
+	var building := MapperDocument.new()
+	var building_records := {}
+	for i in 33:
+		var id := original(building, "0d7960c3", "ss_13_wall.#dr", Vector3(i * 2.0, 300, 1))
+		building.world_edits[id].removed = true
+		building_records[id] = {"id": id, "base": building.world_edits[id]}
+	var building_export := MapperRuntimeExport.build(building, catalogue.by_name, building_records)
+	check(building_export.masks == 33 and building_export.warnings.size() == 2, "warns about building parts and more deletions than the MapLoader hides at once")
+	building.world_edits[building_records.keys()[0]].removed = false
+	check(MapperRuntimeExport.build(building, catalogue.by_name, building_records).warnings.size() == 1, "32 deletions fit")
+	var spread := []
+	for i in 200: spread.append(Vector3(i * 10.0, 0, 0))
+	check(not MapperRuntimeExport.over_budget(spread), "deletions spread along a road stay under the limit")
+	var two_groups := []
+	for i in 40: two_groups.append_array([Vector3(i * 0.5, 0, 0), Vector3(300 + i * 0.5, 0, 0)])
+	check(MapperRuntimeExport.crowded(two_groups, 64, 160.0) and not MapperRuntimeExport.crowded(two_groups, 80, 160.0),
+		"a player between two groups counts both")
+	var world := MapperLiveWorld.new()
+	var palm_edit: Dictionary = twins.world_edits[twin_records.keys()[0]]
+	world.remember_surroundings(twin_records, {palm_edit_id(palm_edit): palm_edit})
+	var elsewhere := MapperRuntimeExport.build(twins, catalogue.by_name, world.export_records())
+	check(world.world_records.is_empty() and elsewhere.package == one_twin.package and elsewhere.skipped == one_twin.skipped
+		and elsewhere.warnings.is_empty(), "the export is the same once the camera has left the area")
+	var moved_id: String = twin_records.keys()[0]
+	var relocated := {moved_id: {"id": moved_id, "base": palm_edit, "relocated": true}}
+	check(MapperRuntimeExport.build(twins, catalogue.by_name, relocated).warnings.size() == 1,
+		"an object seen only where it was moved is reported as unchecked")
+	world.free()
 	var path := MapperPaths.root() + "/diagnostics/maploader-31-fixture"
 	var saved := MapperRuntimeExport.save_package(path, export, "Test export")
 	check(saved.error == OK and saved.mirrors == OK and FileAccess.get_file_as_string(path + "/mapping.rmp") == export.package, "normal export writer creates one runtime package")

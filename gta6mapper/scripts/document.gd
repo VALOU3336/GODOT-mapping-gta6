@@ -8,15 +8,27 @@ var objects: Array = []
 var selection: Array = []
 var world_edits: Dictionary = {}
 var world_layers: Dictionary = {}
+var plots: Array = []
 var undo_stack: Array = []
 var redo_stack: Array = []
 var seq := 1
 var dirty := false
 var path := ""
 var error := ""
+# Names the project whatever its file is called, so that an export knows its own earlier version.
+var project_id := new_project_id()
+
+static func new_project_id() -> String:
+	return Crypto.new().generate_random_bytes(16).hex_encode()
+
+static func valid_project_id(value: Variant) -> bool:
+	if not value is String or value.length() != 32: return false
+	for i in value.length():
+		if not value[i] in "0123456789abcdef": return false
+	return true
 
 func snapshot() -> String:
-	return JSON.stringify({"objects": objects, "selection": selection, "seq": seq, "world_edits": world_edits, "world_layers": world_layers})
+	return JSON.stringify({"objects": objects, "selection": selection, "seq": seq, "world_edits": world_edits, "world_layers": world_layers, "plots": plots, "project_id": project_id})
 
 func checkpoint() -> void:
 	undo_stack.append(snapshot())
@@ -31,6 +43,8 @@ func restore(s: String) -> void:
 	seq = int(j.seq)
 	world_edits = j.get("world_edits", {})
 	world_layers = j.get("world_layers", {})
+	plots = j.get("plots", [])
+	project_id = j.get("project_id", project_id)
 	dirty = true
 
 func undo() -> bool:
@@ -59,6 +73,19 @@ func add(model: Dictionary, pos: Array) -> Dictionary:
 	seq += 1
 	objects.append(o)
 	return o
+
+func get_plot(id: String) -> Dictionary:
+	for plot in plots:
+		if plot.id == id: return plot
+	return {}
+
+func enabled_plots() -> Array:
+	return plots.filter(func(plot): return plot.enabled)
+
+func free_plot_id() -> String:
+	var number := 1
+	while not get_plot("p%d" % number).is_empty(): number += 1
+	return "p%d" % number
 
 func add_block(size: Vector3, pos: Array, label: String) -> Dictionary:
 	var item := add({"name": label, "type": "editor_block", "key": "", "dec": ""}, pos)
@@ -110,6 +137,10 @@ func load_text(text: String, catalogue: Dictionary) -> bool:
 		if str(layer).is_empty() or str(layer).length() > 80 or not layers[layer] is bool:
 			error = MapperI18n.text("Calque du monde invalide")
 			return false
+	var areas = j.get("plots", []) if j is Dictionary else []
+	if not MapperPlot.valid_list(areas):
+		error = MapperI18n.text("Parcelles à vider invalides")
+		return false
 	if rows.size() > 50000:
 		error = MapperI18n.text("Limite du projet : 50 000 placements")
 		return false
@@ -177,13 +208,19 @@ func load_text(text: String, catalogue: Dictionary) -> bool:
 	objects = cleaned
 	world_edits = edits
 	world_layers = layers
+	plots = areas
+	for plot in plots:
+		for item in plot.keep: item.model = item.model.to_lower()
+	# A project saved before it had an identifier gets one from its content: the same each time it is opened.
+	var known = j.get("project_id") if j is Dictionary else null
+	project_id = known if valid_project_id(known) else text.sha256_text().left(32)
 	selection.clear()
 	seq = next + 1
 	while not get_object("o" + str(seq)).is_empty(): seq += 1
 	return true
 
 func project_json(camera := {}) -> String:
-	return JSON.stringify({"app": "gta6-mapper", "version": 3, "objects": objects, "camera": camera, "world_edits": world_edits, "world_layers": world_layers}, "\t")
+	return JSON.stringify({"app": "gta6-mapper", "version": 3, "project_id": project_id, "objects": objects, "camera": camera, "world_edits": world_edits, "world_layers": world_layers, "plots": plots}, "\t")
 
 static func object_basis(item: Dictionary) -> Basis:
 	var heading := Basis(Vector3.UP, deg_to_rad(float(item.rot)))

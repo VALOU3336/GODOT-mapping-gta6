@@ -114,14 +114,16 @@ static func prepare(root: String, source: String, rows: PackedStringArray, outpu
 	return compile_request(root, source, rows, output, "export-mapper-addon", "")
 
 static func prepare_stream(root: String, source: String, rows: PackedStringArray, output: String, native: String) -> Dictionary:
-	var names_dir := ""
+	return compile_request(root, source, rows, output, "export-stream-facades", native, names_folder(root))
+
+# The vocabulary that gives the game's resources their real file names.
+static func names_folder(root: String) -> String:
 	for folder: String in [OS.get_environment("OPENRAGE_GTA6_NAMES"),
 			root.path_join("Kit-Props-Custom-VODKA/bin/stream/names"),
 			root.path_join("tools/openrage-facade-src/assets/gta6_names")]:
 		if not folder.is_empty() and FileAccess.file_exists(folder.path_join("vocabulary.txt")):
-			names_dir = folder
-			break
-	return compile_request(root, source, rows, output, "export-stream-facades", native, names_dir)
+			return folder
+	return ""
 
 static func compile_request(root: String, source: String, rows: PackedStringArray, output: String, command: String, native: String, names_dir := "") -> Dictionary:
 	var request := output + ".tsv"

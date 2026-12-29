@@ -1,0 +1,105 @@
+diff --git a/crates/io/or-io/src/container/rpf/rpf9/gta6_patch.rs b/crates/io/or-io/src/container/rpf/rpf9/gta6_patch.rs
+index 4d25c58865b44c9302ae3c79a93acc13463d5f8e..df1f6a47c14a8da0077e5d2784944d73f9e9ba53 100644
+--- a/crates/io/or-io/src/container/rpf/rpf9/gta6_patch.rs
++++ b/crates/io/or-io/src/container/rpf/rpf9/gta6_patch.rs
+@@ -71,6 +71,11 @@ pub struct PatchPlan {
+ }
+ 
+ impl PatchPlan {
++    /// The stored replacement blocks and their absolute positions in the archive.
++    pub fn replacements(&self) -> impl Iterator<Item = (u64, &[u8])> + '_ {
++        self.writes.iter().map(|(offset, bytes)| (*offset, bytes.as_slice()))
++    }
++
+     /// The bytes this plan overwrites in a copy.
+     pub fn bytes_written(&self) -> u64 {
+         self.writes
+diff --git a/crates/io/or-io/src/gta6/headerless/write/bound_grow.rs b/crates/io/or-io/src/gta6/headerless/write/bound_grow.rs
+index a9064ba168beffc8d93cf3fddd47289e09bbe436..37ee5cd128d5cdbf42d754f8b4b81c0b0786e5d1 100644
+--- a/crates/io/or-io/src/gta6/headerless/write/bound_grow.rs
++++ b/crates/io/or-io/src/gta6/headerless/write/bound_grow.rs
+@@ -99,6 +99,12 @@ pub enum BoundReshape {
+         record: Primitive,
+         material: u8,
+     },
++    /// Append a box that inherits the native metadata and collision key of an existing box.
++    AddBoxLike {
++        child: usize,
++        template: usize,
++        corners: [u16; 4],
++    },
+     DeleteVertex {
+         child: usize,
+         vertex: usize,
+@@ -191,8 +197,22 @@ pub fn reshape_bound_body(
+             material,
+         } => {
+             let c = child_record(&work.virtual_section, at, child)?;
+-            primitive_added(&mut work, c, &record, material)?;
+-            runs_after_add(&mut work, c)?;
++            primitive_added(&mut work, c, &record, material, None)?;
++            runs_after_add(&mut work, c, None)?;
++        }
++        BoundReshape::AddBoxLike { child, template, corners } => {
++            let c = child_record(&work.virtual_section, at, child)?;
++            let l = layout(&work.virtual_section, c)?;
++            if template >= l.primitive_count {
++                return Err(past("box template", template, l.primitive_count).into());
++            }
++            let raw: [u8; 16] = slice(&work.virtual_section, l.primitives + 16 * template, 16)?.try_into().unwrap();
++            if raw[3] != 3 {
++                return Err(refuse("the box template is not a box").into());
++            }
++            let material = l.materials.map_or(0, |m| work.virtual_section[m + template]);
++            primitive_added(&mut work, c, &Primitive::Box(corners), material, Some(raw))?;
++            runs_after_add(&mut work, c, Some(template))?;
+         }
+         BoundReshape::DeleteVertex { child, vertex } => {
+             let c = child_record(&work.virtual_section, at, child)?;
+@@ -712,14 +732,22 @@ fn primitive_deleted(v: &mut [u8], at: usize, p: usize) -> Result<()> {
+     refit_leaf(v, at, l.bvh, leaf)
+ }
+ 
+-fn primitive_added(s: &mut Rpf9Sections, at: usize, p: &Primitive, material: u8) -> Grown<()> {
++fn primitive_added(s: &mut Rpf9Sections, at: usize, p: &Primitive, material: u8, template: Option<[u8; 16]>) -> Grown<()> {
+     let l = layout(&s.virtual_section, at)?;
+     let n = l.primitive_count;
+     if n + 1 >= usize::from(OPEN) {
+         return Err(refuse("a primitive past the 65,535th is named by no neighbour").into());
+     }
+     let mut records = slice(&s.virtual_section, l.primitives, 16 * n)?.to_vec();
+-    records.extend(record(p));
++    let mut encoded = record(p);
++    if let Some(raw) = template {
++        encoded[..4].copy_from_slice(&raw[..4]);
++        encoded[12..].copy_from_slice(&raw[12..]);
++        for i in [5, 7, 9, 11] {
++            encoded[i] |= raw[i] & 0x80;
++        }
++    }
++    records.extend(encoded);
+     let list = match l.materials {
+         Some(m) => {
+             let mut list = slice(&s.virtual_section, m, n)?.to_vec();
+diff --git a/crates/io/or-io/src/gta6/headerless/write/bound_runs.rs b/crates/io/or-io/src/gta6/headerless/write/bound_runs.rs
+index 247e037e4716d0ece78f76f90c050e815b8fb8df..6762e14ac222fa38fd74b33d3563c144c3f1f23d 100644
+--- a/crates/io/or-io/src/gta6/headerless/write/bound_runs.rs
++++ b/crates/io/or-io/src/gta6/headerless/write/bound_runs.rs
+@@ -206,7 +206,7 @@ pub(super) fn runs_after_delete(s: &mut Rpf9Sections, at: usize, p: usize) -> Gr
+ /// The runs of the geometry child at `at` once a primitive is added last, as +0xD4 states.
+ // It takes the key index of the first triangle it links to across an edge, else the last
+ // primitive's; no table entry is added, since what an entry means is not known.
+-pub(super) fn runs_after_add(s: &mut Rpf9Sections, at: usize) -> Grown<()> {
++pub(super) fn runs_after_add(s: &mut Rpf9Sections, at: usize, template: Option<usize>) -> Grown<()> {
+     let now = primitive_count(&s.virtual_section, at)?;
+     let n = now
+         .checked_sub(1)
+@@ -226,7 +226,7 @@ pub(super) fn runs_after_add(s: &mut Rpf9Sections, at: usize) -> Grown<()> {
+             .map(usize::from),
+         _ => None,
+     };
+-    let key = (linked.or(n.checked_sub(1)))
++    let key = (template.or(linked).or(n.checked_sub(1)))
+         .and_then(|k| held.index.get(k).copied())
+         .ok_or(refuse(
+             "the added primitive has no primitive before it to take a key from",

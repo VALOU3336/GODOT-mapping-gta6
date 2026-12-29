@@ -9,7 +9,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 KIT = "Kit-Props-Custom-VODKA/"
 DEV_LOADER = "DC0066780809D7A9D7FF432FEE344CA8F8715A076670070D1B2069DCF34F91AC"
-VERSION = "3.3.2"
+VERSION = "3.4.0"
 
 def sha(blob):
     return hashlib.sha256(blob).hexdigest().upper()
@@ -34,14 +34,22 @@ def build_loader(sdk, work):
     common = "cl.exe /nologo /std:c++20 /EHsc /O2 /MT /utf-8 /DNOMINMAX"
     lines = ['call "%MAPPER_VCVARS%" >nul',
              common + r" /ISDK\inc /LD MapLoader.cpp SDK\lib\ViceHook.lib /link /OUT:MapLoader.asi /Brepro",
-             common + " MapRuntimeTests.cpp /Fe:MapRuntimeTests.exe", "MapRuntimeTests.exe"]
+             common + " MapRuntimeTests.cpp /Fe:MapRuntimeTests.exe", r".\MapRuntimeTests.exe"]
     (work / "compile.cmd").write_text("\nif errorlevel 1 exit /b 1\n".join(lines) + "\n",
                                       encoding="ascii", newline="\r\n")
-    subprocess.run(["cmd.exe", "/d", "/c", "compile.cmd"], cwd=work, check=True,
+    subprocess.run(["cmd.exe", "/d", "/c", r".\compile.cmd"], cwd=work, check=True,
                    env={**os.environ, "MAPPER_VCVARS": str(vc)})
     return (work / "MapLoader.asi").read_bytes()
 
-def make_kit(deps, stage):
+def native_tool(path):
+    """The tool of the 3.3.0 package knows neither plots nor .zmap and .zdd files: it is never shipped again."""
+    blob = Path(path).read_bytes() if path else b""
+    if blob[:2] != b"MZ" or b"clear-plot" not in blob or b"inspect-plot" not in blob:
+        raise RuntimeError("Build tools/facade-native from this checkout and pass it with --facade-native")
+    return blob
+
+def make_kit(deps, stage, facade_native):
+    native = native_tool(facade_native)
     loader = build_loader(deps["vicehook-sdk.zip"], stage / "native")
     files = {}
     with zipfile.ZipFile(deps["mapper-runtime.zip"]) as z:
@@ -62,6 +70,11 @@ def make_kit(deps, stage):
         raise RuntimeError("Cannot pin the newly compiled MapLoader")
     files[path] = files[path].replace(DEV_LOADER.encode(), sha(loader).encode())
     files[KIT + "bin/stream/MapLoader.asi"] = loader
+    for name in ("bin/facade-native.exe", "bin/stream/facade-native.exe"):
+        if KIT + name not in files:
+            raise RuntimeError(f"Missing from the runtime package: {name}")
+        files[KIT + name] = native
+    print("facade-native SHA-256", sha(native))
     files[KIT + "SHA256SUMS.txt"] = "".join(
         f"{sha(data)}  {name[len(KIT):]}\n" for name, data in sorted(files.items())
         if name.startswith(KIT + "bin/")).encode("ascii")
@@ -78,7 +91,7 @@ def write_zip(path, files):
 
 def package_windows(folder, binary, payload):
     docs = {name: (ROOT / name).read_bytes() for name in (
-        "docs/26_GUIDE_EXPORT_VODKA.md", "docs/28_VODKA_091.md",
+        "docs/26_GUIDE_EXPORT_VODKA.md", "docs/28_VODKA_091.md", "docs/29_VIDER_UNE_PARCELLE.md",
         "docs/images/guide-export-vodka/confirmation-export.png", "docs/images/guide-export-vodka/menu-export.png",
         "scripts/launch-prop-mapping.ps1")}
     kit = {k:v for k,v in payload.items() if k.startswith(KIT)}

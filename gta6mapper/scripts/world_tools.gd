@@ -75,12 +75,14 @@ func action(index: int) -> void:
 		4: layer_dialog()
 		5: set_compare(not original)
 		6: block_dialog()
+		7: app.plot_tools.open()
 
 func set_mode(value: int) -> void:
 	if value != 0 and (app.live_world == null or not app.live_world.enabled):
 		app.status(MapperI18n.text("Activez le détail automatique pour sélectionner les éléments d’origine."))
 		return
 	mode = value
+	app.plot_tools.cancel()
 	props_panel.visible = mode == 0
 	panel.get_parent().visible = mode != 0
 	if mode != 0:
@@ -116,8 +118,9 @@ func click(mouse: Vector2, toggle: bool) -> void:
 	refresh()
 
 func sync() -> void:
+	if app.plot_tools != null: app.plot_tools.refresh()
 	if app.live_world == null: return
-	app.live_world.set_edits(app.doc.world_edits, app.doc.world_layers, original)
+	app.live_world.set_edits(app.doc.world_edits, app.doc.world_layers, original, app.doc.enabled_plots())
 	for edit in app.doc.world_edits.values():
 		if edit.replacement == "": continue
 		var scene: PackedScene = app.assets.scenes.get(edit.replacement)

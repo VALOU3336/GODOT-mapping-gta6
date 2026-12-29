@@ -6,6 +6,11 @@ const FILE = "mapping.rmp"
 const MAX_ENTRIES = 8192
 const DEFAULT_RADIUS = 0.9
 const MIN_RADIUS = 0.2
+# How many objects each loader hides at once, and how far from the player they keep their place.
+const LOADER_BUDGET = 32
+const LOADER_REACH = 115.0
+const VIMP_BUDGET = 64
+const VIMP_REACH = 160.0
 const EDIT = preload("res://scripts/world_edit.gd")
 
 static func point_to_game(v: Vector3) -> Array:
@@ -47,13 +52,38 @@ static func nearby_mask_radius(id: String, edit: Dictionary, nearby: Dictionary,
 		if other.id == id: continue
 		var distance := at.distance_to(other.at)
 		if distance > DEFAULT_RADIUS: continue
-		if edits.has(other.id):
-			var other_edit: Dictionary = edits[other.id]
-			# Coincident edits of the same model are still ambiguous when only one
-			# is active. The caller passes only active masks in this table.
-			if other_edit.get("solid_mask", false) and distance < 0.01: continue
+		# A neighbour that is hidden too may fall inside this radius. The caller passes
+		# only active masks in this table, so an inactive edit still counts as visible.
+		if edits.has(other.id): continue
 		radius = minf(radius, distance - 0.05)
 	return radius
+
+static func movable(model: String) -> bool:
+	return model.begins_with("prop_") or model.begins_with("veg_") or model.begins_with("prefab_")
+
+# True when more than `limit` hidden objects are within `reach` of somewhere a player can
+# stand. The places tried are half a reach apart.
+static func crowded(points: Array, limit: int, reach: float) -> bool:
+	if points.size() <= limit: return false
+	var step := reach * 0.5
+	var counts := {}
+	for point in points:
+		var cx := roundi(point.x / step)
+		var cz := roundi(point.z / step)
+		for x in range(cx - 2, cx + 3):
+			for z in range(cz - 2, cz + 3):
+				if Vector2(x * step - point.x, z * step - point.z).length() >= reach: continue
+				var place := Vector2i(x, z)
+				counts[place] = counts.get(place, 0) + 1
+				if counts[place] > limit: return true
+	return false
+
+static func over_budget(points: Array) -> bool:
+	return crowded(points, LOADER_BUDGET, LOADER_REACH) or crowded(points, VIMP_BUDGET, VIMP_REACH)
+
+# The record comes from the object's own area, not from the place it was moved to.
+static func surroundings_known(records: Dictionary, id: String) -> bool:
+	return records.has(id) and not records[id].get("relocated", false)
 
 static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {}, native_edits := {}, include_props := false) -> Dictionary:
 	var lines := PackedStringArray([HEADER])
@@ -65,6 +95,13 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 	var stock_dependencies := {}
 	var masks := 0
 	var swaps := 0
+	var structures := 0
+	var unseen := 0
+	var hide_points := []
+	# What the export of game files needs: the originals taken away and what stands in the world instead.
+	var plots := doc.enabled_plots()
+	var displaced := []
+	var added := []
 	for o in doc.objects:
 		if o.has("block_size"):
 			skipped.append(MapperI18n.text("%s · bloc intérieur") % o.model)
@@ -79,6 +116,7 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 				props.append({"id": o.id, "model": model, "label": meta.label, "position": o.pos,
 					"heading": fposmod(float(o.rot), 360.0), "scale": MapperDocument.size_factor(o),
 					"collision": o.get("prop_collision", true), "damageable": o.get("prop_damageable", false)})
+				added.append(props.back())
 			continue
 		if o.has("visual_basis"):
 			skipped.append(MapperI18n.text("%s · échelle ou inclinaison conservée dans le projet") % o.model)
@@ -101,6 +139,7 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 		stock_dependencies[key] = true
 		legacy.append(row)
 		placements.append({"id": placements.size() + 1, "model": model, "pos": o.pos, "rot": heading})
+		if o.type == "object": added.append({"id": o.id, "model": model, "position": o.pos, "heading": heading, "scale": 1.0})
 
 	var nearby := {}
 	for record in world_records.values():
@@ -111,7 +150,7 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 	for id in doc.world_edits:
 		var action: Dictionary = doc.world_edits[id]
 		if EDIT.active(action, doc.world_layers) and (action.removed or action.hidden):
-			active_masks[id] = {"solid_mask": true}
+			active_masks[id] = true
 	var emitted_masks := {}
 	var world_ids := doc.world_edits.keys()
 	world_ids.sort()
@@ -126,10 +165,23 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 		if not mask_only and not edited_geometry and not changed: continue
 		var model := stock_name(str(edit.label))
 		var original := point_to_game(base.origin)
+		var in_plot := plots.any(func(plot): return MapperPlot.contains(plot, base.origin))
+		var gone := {"id": str(id), "model": str(edit.model), "position": original, "plot": in_plot, "label": edit.label}
+		if mask_only and EDIT.numbers(original, 3, 20000.0):
+			displaced.append(gone)
+			if in_plot:
+				# The game files clear the plot: a runtime mask would only spend the loader's budget. It is
+				# kept at hand for an object they leave in place.
+				if model != "":
+					gone.name = model
+					gone.mask = "H w%s %s %.6f %.6f %.6f %.6f" % [str(id).sha256_text().left(24), model, original[0], original[1], original[2],
+						maxf(nearby_mask_radius(str(id), edit, nearby, active_masks), MIN_RADIUS)]
+				continue
 		if model == "" or not EDIT.numbers(original, 3, 20000.0):
 			skipped.append(MapperI18n.text("%s · modèle d’origine non identifiable") % edit.label)
 			continue
 		var radius := nearby_mask_radius(str(id), edit, nearby, active_masks)
+		if in_plot: radius = maxf(radius, MIN_RADIUS)
 		if radius < MIN_RADIUS:
 			skipped.append(MapperI18n.text("%s · deux instances trop proches pour être distinguées") % edit.label)
 			continue
@@ -140,6 +192,9 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 			lines.append("H %s %s" % [runtime_id, origin_text])
 			stock_dependencies[model] = true
 			emitted_masks[origin_text] = true
+			hide_points.append(base.origin)
+			if not movable(model): structures += 1
+			if not surroundings_known(world_records, id): unseen += 1
 			masks += 1
 			continue
 		if edited_geometry:
@@ -149,7 +204,7 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 		if not EDIT.numbers(destination, 3, 20000.0) or not upright(pose.basis):
 			skipped.append(MapperI18n.text("%s · seuls la position et le cap horizontal sont exportables") % edit.label)
 			continue
-		if edit.replacement == "" and not (model.begins_with("prop_") or model.begins_with("veg_") or model.begins_with("prefab_")):
+		if edit.replacement == "" and not movable(model):
 			skipped.append(MapperI18n.text("%s · le modèle statique ne peut pas être recréé comme prop") % edit.label)
 			continue
 		var replacement := str(edit.replacement)
@@ -166,11 +221,20 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 		stock_dependencies[model] = true
 		stock_dependencies[new_name.to_lower()] = true
 		if key != "0": stock_dependencies[key] = true
+		displaced.append(gone)
+		added.append({"id": runtime_id, "model": new_name, "position": destination, "heading": cap, "scale": 1.0})
+		hide_points.append(base.origin)
+		if not surroundings_known(world_records, id): unseen += 1
 		swaps += 1
 	var error := "" if lines.size() + int(not props.is_empty()) <= MAX_ENTRIES + 1 else MapperI18n.text("Le chargeur accepte 8 192 opérations par export.")
 	if not prop_errors.is_empty(): error = "\n".join(prop_errors)
+	var warnings := PackedStringArray()
+	if structures > 0: warnings.append(MapperI18n.text("%d élément(s) de bâtiment supprimé(s) un par un : les murs partagés avec un voisin, les détails séparés et les collisions restent. Pour retirer un bâtiment entier, utilise Monde > « Vider la parcelle… ».") % structures)
+	if over_budget(hide_points): warnings.append(MapperI18n.text("Beaucoup d’objets d’origine masqués dans une même zone : le jeu en masque %d à la fois avec le MapLoader et %d avec VI MP. Certains peuvent rester visibles.") % [LOADER_BUDGET, VIMP_BUDGET])
+	if unseen > 0: warnings.append(MapperI18n.text("%d objet(s) d’origine masqué(s) ou déplacé(s) dans une zone pas encore affichée : les objets identiques voisins n’ont pas été vérifiés. Cadre chaque zone, attends le détail, puis exporte.") % unseen)
 	return {"package": "\n".join(lines) + "\n", "placements": placements, "legacy": "\n".join(legacy) + ("\n" if not legacy.is_empty() else ""),
-		"masks": masks, "swaps": swaps, "skipped": skipped, "props": props, "stock_dependencies": stock_dependencies,
+		"masks": masks, "swaps": swaps, "skipped": skipped, "warnings": warnings, "props": props, "stock_dependencies": stock_dependencies,
+		"displaced": displaced, "added": added,
 		"error": error, "count": lines.size() - 1}
 
 static func upright(basis: Basis) -> bool:

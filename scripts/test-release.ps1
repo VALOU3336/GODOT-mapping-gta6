@@ -7,8 +7,8 @@ $Artifacts = (Resolve-Path -LiteralPath $Artifacts).Path
 $Stage = [IO.Directory]::CreateDirectory($Stage).FullName
 $app = Join-Path $Stage 'Windows'
 $kit = Join-Path $Stage 'Kit'
-[IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $Artifacts 'GTA6-Mapper-Windows-3.3.2.zip'),$app)
-[IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $Artifacts 'Kit-Props-Custom-VODKA-3.3.2.zip'),$kit)
+[IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $Artifacts 'GTA6-Mapper-Windows-3.4.0.zip'),$app)
+[IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $Artifacts 'Kit-Props-Custom-VODKA-3.4.0.zip'),$kit)
 
 foreach ($base in @($app,$kit)) {
     $package = Join-Path $base 'Kit-Props-Custom-VODKA'
@@ -29,7 +29,7 @@ foreach ($base in @($app,$kit)) {
         if ($errors.Count) { throw $errors[0] }
     }
     if (Get-ChildItem -LiteralPath $base -File -Recurse | Where-Object {
-        $_.Extension -in '.rpf','.rpfmod','.rmp','.zdr','.zbn','.ztyp' -or
+        $_.Extension -in '.rpf','.rpfmod','.rmp','.zdr','.zdd','.zbn','.zmap','.ztyp' -or
         $_.Name -in 'vodka.exe','vodka-launcher.exe','launcher-config.json','settings.ini','settings.xml','bindings.ini'
     }) { throw 'Unexpected local game data in ZIP.' }
 }

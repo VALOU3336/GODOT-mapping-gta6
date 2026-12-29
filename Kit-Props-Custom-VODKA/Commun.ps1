@@ -137,7 +137,7 @@ function Lire-PaquetMapping([string] $Dossier) {
         }
         if ($placed.Count -ne $bindingModels.Count) { throw 'Une texture ne correspond à aucun prop placé.' }
     }
-    return @{ folder = $folder; manifest = $manifest; entries = $entries; archive = $archive; atlas = $atlas; textures = $textures }
+    return @{ folder = $folder; manifest = $manifest; entries = $entries; archive = $archive; atlas = $atlas; textures = $textures; optional = (Lire-StockFacultatif $manifest) }
 }
 
 function Assert-FichierMapping([string] $Path, $Entry) {

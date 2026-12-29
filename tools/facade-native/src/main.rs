@@ -13,6 +13,7 @@ mod prop_trial;
 mod prop_model;
 mod resource_pack;
 mod overlay_format;
+mod plot;
 mod survey;
 mod stream_registry;
 mod stream_model;
@@ -575,6 +576,7 @@ fn run(args: &[String]) -> Result<()> {
         (Some("verify-stream-facades"), 4) => stream_facade::verify(
             Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]),
         ).map(|_| ()),
+        (Some("clear-plot" | "inspect-plot"), 6..) => plot::run(&args[1..], args[0] == "clear-plot"),
         (Some("pack-stream-registries"), 4) => stream_registry::compile(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3])),
         (Some("prop-resource-profiles"), 1) => { print!("{}", prop_model::PROFILES); Ok(()) },
         (Some("verify-prop-bindings"), 5) => prop_model::verify_bindings(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4])),
@@ -629,6 +631,8 @@ fn run(args: &[String]) -> Result<()> {
             "  refresh-materialized-overlay <rpf-original> <exécutable-local> <ancien-addon.rpfmod> <nouvel-addon.rpfmod> <copie-locale.rpf>",
             "  export-mapper-addon <rpf-original> <exécutable-local> <lot.tsv> <nouvel-addon.rpfmod>",
             "  export-mapper-rt-test <rpf-original> <exécutable-local> <lot.tsv> <addon-essai.rpfmod>",
+            "  clear-plot <levels.rpf> <exécutable-local> <plan.tsv> <nouveau-dossier> <dossier-des-noms|-> [dossier-de-départ|liste.txt ...]",
+            "  inspect-plot <levels.rpf> <exécutable-local> <plan.tsv> <nouveau-rapport.json> <dossier-des-noms|-> [dossier-de-départ|liste.txt ...]",
             "  export-ds17-addon <rpf-original> <exécutable-local> <nouvel-addon.rpfmod>",
             "  verify-ds17-addon <rpf-original> <exécutable-local> <addon.rpfmod>",
             "  survey-facades <rpf-original> <exécutable-local> <modèles.tsv> <collisions.tsv>",

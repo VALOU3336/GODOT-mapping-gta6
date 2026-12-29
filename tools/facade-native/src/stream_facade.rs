@@ -8,11 +8,14 @@ use or_io::container::rpf::{
     gta6_form_h, gta6_patch::read_row_by_chunks, BodyPatch, Gta6Mount, GtaViKeys, NameResolver,
 };
 use or_io::gta6::hash::name_hash64;
-use or_io::gta6::headerless::{read_drawable, BoundHolder};
+use or_io::gta6::headerless::{read_dictionary, read_drawable, BoundHolder};
+use or_io::gta6::map::{occluders, stream};
 
 use super::{mapper_export, read_inflated, stream_resource, Result};
 
 const BINDINGS: &str = "facades.txt";
+/// Names the Mapper's project the files come from; it is no resource.
+const PROJECT: &str = "projet.txt";
 const MAX_STOCK_FILES: usize = 96;
 const MAX_STOCK_BYTES: u64 = 512 << 20;
 
@@ -111,6 +114,7 @@ fn prepare_stock_files(
     let groups = archive_groups(file, keys)?;
     let mut resources = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut kinds = BTreeSet::new();
     let mut total_bytes = 0;
     for patch in patches {
         let (archive, group) = groups.get(&patch.base).ok_or("Secteur de façade inconnu")?;
@@ -166,7 +170,8 @@ fn prepare_stock_files(
         if checked.data() != patch.body {
             return Err(format!("Les sections diffèrent après relecture : {name}").into());
         }
-        verify_shape(&name, suffix, &old, &checked)?;
+        verify_shape(&name, layout.resource_type, &old, &checked)?;
+        kinds.insert(layout.resource_type);
         resources.push(StockFile {
             name,
             archive: *archive,
@@ -174,6 +179,9 @@ fn prepare_stock_files(
             original_digest: blake3::hash(&original).to_hex().to_string(),
             bytes,
         });
+    }
+    if kinds != BTreeSet::from([2, 6]) {
+        return Err("Une façade requiert son maillage et sa collision".into());
     }
     Ok(resources)
 }
@@ -215,23 +223,45 @@ fn checked_body(
     Ok(Rsc8::from_bytes(bytes)?)
 }
 
+/// Reads an edited file again and refuses it when it no longer holds what its original does.
 fn verify_shape(
     name: &str,
-    suffix: &str,
+    kind: u32,
     original: &super::Rpf9Sections,
     edited: &Rsc8,
 ) -> Result<()> {
     let (v, p) = edited.data().split_at(edited.virtual_size());
-    if suffix == ".zdr" {
-        let before = read_drawable(&original.virtual_section, Some(&original.physical))?;
-        let after = read_drawable(v, Some(p))?;
-        if before.name != after.name || before.shaders != after.shaders {
-            return Err(
-                format!("L’identité ou les matériaux de la façade ont changé : {name}").into(),
-            );
+    let (old_v, old_p) = (&original.virtual_section[..], &original.physical[..]);
+    let same = match kind {
+        2 => {
+            let before = read_drawable(old_v, Some(old_p))?;
+            let after = read_drawable(v, Some(p))?;
+            before.name == after.name && before.shaders == after.shaders
         }
-    } else {
-        BoundHolder::Bound.read(&read_inflated(edited.data(), edited.virtual_size())?)?;
+        4 => {
+            let models = |v, p| -> Result<Vec<(u32, bool)>> {
+                let entries = read_dictionary(v, Some(p))?.entries;
+                Ok(entries.iter().map(|(code, e)| (*code, e.is_ok())).collect())
+            };
+            models(old_v, old_p)? == models(v, p)?
+        }
+        6 => {
+            BoundHolder::Bound.read(&read_inflated(edited.data(), edited.virtual_size())?)?;
+            true
+        }
+        _ => {
+            let held = |v, p| -> Result<_> {
+                let map = stream::from_sections(v, p)?;
+                let hidden = occluders::from_sections(v, p)?;
+                let lists: Vec<_> = map.prop_lists.iter().map(|l| l.instances.len()).collect();
+                let counts = [map.entities.len(), hidden.boxes.len(), hidden.models.len()];
+                Ok((map.name, lists, counts))
+            };
+            held(old_v, old_p)? == held(v, p)?
+        }
+    };
+    if !same {
+        return Err(format!("Le contenu de la ressource stock a changé : {name}").into());
     }
     Ok(())
 }
@@ -251,7 +281,6 @@ pub(super) fn verify(archive: &Path, exe: &Path, folder: &Path) -> Result<usize>
     }
     let text = fs::read_to_string(bindings)?;
     let mut expected = BTreeSet::from([BINDINGS]);
-    let mut kinds = BTreeSet::new();
     let keys = GtaViKeys::for_install_with(None, Some(exe))?.ok_or("Clés RPF9 absentes")?;
     let mut file = fs::File::open(archive)?;
     let groups = archive_groups(&mut file, &keys)?;
@@ -267,7 +296,9 @@ pub(super) fn verify(archive: &Path, exe: &Path, folder: &Path) -> Result<usize>
         let (stem, ext) = name.rsplit_once('.').ok_or("Extension stock absente")?;
         let (kind, suffix) = match ext {
             "zdr" => (2, ".zdr"),
+            "zdd" => (4, ".zdd"),
             "zbn" => (6, ".zbn"),
+            "zmap" => (73, ".zmap"),
             _ => return Err("Extension stock inattendue".into()),
         };
         let key = u64::from_str_radix(key, 16)?;
@@ -303,31 +334,29 @@ pub(super) fn verify(archive: &Path, exe: &Path, folder: &Path) -> Result<usize>
             original.virtual_section.len(),
             original.physical.len(),
         )?;
-        verify_shape(name, suffix, &original, &edited)?;
-        kinds.insert(kind);
+        verify_shape(name, kind, &original, &edited)?;
     }
-    if kinds != BTreeSet::from([2, 6]) {
-        return Err("Une façade requiert son maillage et sa collision".into());
+    if expected.len() == 1 {
+        return Err("Aucune ressource stock dans le paquet".into());
     }
     for file in fs::read_dir(stock)? {
         let file = file?;
-        if !file.file_type()?.is_file()
-            || !file
-                .file_name()
-                .to_str()
-                .is_some_and(|name| expected.contains(name))
-        {
-            return Err("Fichier inattendu dans le dossier des façades".into());
+        let known = file.file_name().to_str().is_some_and(|name| {
+            expected.contains(name)
+                || name == PROJECT && file.metadata().is_ok_and(|meta| meta.len() <= 128)
+        });
+        if !file.file_type()?.is_file() || !known {
+            return Err("Fichier inattendu dans le dossier des ressources stock".into());
         }
     }
     println!(
-        "{} ressources de façade reliées à l’archive d’origine.",
+        "{} ressources stock reliées à l’archive d’origine.",
         expected.len() - 1
     );
     Ok(expected.len() - 1)
 }
 
-fn stock_file_name(name: &str, suffix: &str, key: u64) -> Result<String> {
+pub(super) fn stock_file_name(name: &str, suffix: &str, key: u64) -> Result<String> {
     let name = name.to_ascii_lowercase();
     let bare = name.strip_prefix("hi@").unwrap_or(&name);
     if bare.is_empty()

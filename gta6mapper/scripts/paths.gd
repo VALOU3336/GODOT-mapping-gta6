@@ -18,6 +18,11 @@ static func game() -> String:
 	cfg.load("user://settings.cfg")
 	return str(cfg.get_value("paths", "game", OS.get_environment("GTA6_GAME_DIR")))
 
+static func server() -> String:
+	var cfg = ConfigFile.new()
+	cfg.load("user://settings.cfg")
+	return str(cfg.get_value("paths", "server", "")).strip_edges()
+
 static func python() -> String:
 	var cfg = ConfigFile.new()
 	cfg.load("user://settings.cfg")

@@ -3,12 +3,14 @@ extends RefCounted
 
 const EDIT = preload("res://scripts/world_edit.gd")
 
-static func mount_group(model: String, info: Dictionary, parts: Array, edits: Dictionary, resolve: Callable) -> Node3D:
+static func mount_group(model: String, info: Dictionary, parts: Array, edits: Dictionary, resolve: Callable, plots := []) -> Node3D:
 	var group := Node3D.new()
 	group.set_meta("signature", info.signature)
 	if info.get("visual_only", false):
 		mount_ground_cover(group, info.transforms, parts)
 		return group
+	var whole := AABB() if plots.is_empty() else parts_bounds(parts)
+	var by_foot := MapperRuntimeExport.movable(str(info.get("label", "")).to_lower())
 	var original := []
 	var altered := []
 	var records := {}
@@ -21,7 +23,11 @@ static func mount_group(model: String, info: Dictionary, parts: Array, edits: Di
 		var base := EDIT.make_record(model, info.get("label", model), pose)
 		var entry := {"id": id, "base": base, "pose": pose, "bounds": AABB(), "shapes": [], "shown": true}
 		records[id] = entry
-		if edit.is_empty():
+		if not plots.is_empty() and (edit.is_empty() or stays_in_place(edit)) and MapperPlot.hides(plots, model, whole, pose, by_foot):
+			entry.shown = false
+			entry.plot = true
+			group.set_meta("plot_hidden", true)
+		elif edit.is_empty():
 			original.append(entry)
 		else:
 			entry.pose = EDIT.effective_transform(edit)
@@ -32,7 +38,7 @@ static func mount_group(model: String, info: Dictionary, parts: Array, edits: Di
 		var edit: Dictionary = edits[id]
 		var pose := EDIT.effective_transform(edit)
 		var entry := {"id": id, "base": EDIT.make_record(model, edit.label, EDIT.unpack_transform(edit.origin)), "pose": pose,
-			"bounds": AABB(), "shapes": [], "shown": true}
+			"bounds": AABB(), "shapes": [], "shown": true, "relocated": true}
 		records[id] = entry
 		altered.append({"entry": entry, "parts": resolve.call(id, edit, parts)})
 	for part in parts:
@@ -52,6 +58,17 @@ static func mount_group(model: String, info: Dictionary, parts: Array, edits: Di
 	group.set_meta("footprints", footprints)
 	group.set_meta("world_records", records)
 	return group
+
+static func parts_bounds(parts: Array) -> AABB:
+	var bounds := AABB()
+	for i in parts.size():
+		var box: AABB = parts[i].xf * parts[i].mesh.get_aabb()
+		bounds = box if i == 0 else bounds.merge(box)
+	return bounds
+
+# An original that was moved or replaced is no longer what the plot clears.
+static func stays_in_place(edit: Dictionary) -> bool:
+	return edit.replacement == "" and EDIT.vector(edit.offset).is_zero_approx() and is_zero_approx(fposmod(float(edit.yaw), 360.0))
 
 static func mount_ground_cover(group: Node3D, transforms: Array, parts: Array) -> void:
 	var poses: Array[Transform3D] = []

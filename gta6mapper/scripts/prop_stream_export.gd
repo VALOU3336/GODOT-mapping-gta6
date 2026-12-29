@@ -171,7 +171,12 @@ static func verify(root: String, game: String, staging: String) -> Dictionary:
 	var output := []
 	var code := OS.execute(native_tool(root), ["verify-stream-package", game.path_join("levels.rpf"),
 		game.path_join("game_scarlett_master.exe"), staging.path_join("stream"), staging.path_join(MapperRuntimeExport.FILE)], output, true)
-	return {"code": code, "message": "\n".join(output).strip_edges()}
+	return {"code": code, "message": MapperPlotExport.readable("\n".join(output)).strip_edges()}
+
+static func verify_stock(root: String, game: String, stock: String) -> Dictionary:
+	var output := []
+	var code := OS.execute(native_tool(root), ["verify-stream-facades", game.path_join("levels.rpf"), game.path_join("game_scarlett_master.exe"), stock], output, true)
+	return {"code": code, "message": MapperPlotExport.readable("\n".join(output)).strip_edges()}
 
 static func fail(label: String, message: String, work: String) -> Dictionary:
 	return {"error": MapperI18n.text("%s · %s\nJournal de préparation\n%s") % [label, message, work]}

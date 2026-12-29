@@ -39,11 +39,15 @@ function Assert-DossierStreaming([string] $Path) {
     }
 }
 
+# STOCK-FACADES1 : ouvertures (.zdr et .zbn). STOCK-BINDINGS2 : parcelles et occlusion (.zmap et .zdd en plus).
+# MAPPER-PROJET1 : nom du projet d’origine, lu par le Mapper quand il réexporte.
 function Lire-EntreesStreaming($Files) {
     $entries = @{}
     $maillages = 0
     $registres = 0
     $facades = 0
+    $cartes = 0
+    $parcelles = $false
     $octets = 0L
     foreach ($entry in $Files) {
         $name = $entry.name
@@ -53,9 +57,14 @@ function Lire-EntreesStreaming($Files) {
         if ($name -ceq 'mapping.rmp') { $format = 'MAPLOADER_WORLD 3' }
         elseif ($name -cmatch '^stream/addon/mapper_[a-z0-9_]{1,56}\.zdr\z') { $format = 'RSC8-ZDR'; $limit = 128MB; $maillages++ }
         elseif ($name -cmatch '^stream/am_(electronics|chairs|tables)\.ztyp\z') { $format = 'RSC8-ZTYP'; $limit = 1MB; $registres++ }
-        elseif ($name -ceq 'stream/stock/facades.txt') { $format = 'STOCK-FACADES1'; $limit = 32KB }
-        elseif ($name -cmatch '^stream/stock/(?:hi@)?[a-z0-9_-]{1,112}\.(zdr|zbn)\z') {
+        elseif ($name -ceq 'stream/stock/facades.txt') {
+            $format = 'STOCK-FACADES1'; $limit = 32KB
+            if ($entry.format -ceq 'STOCK-BINDINGS2') { $format = $entry.format; $parcelles = $true }
+        }
+        elseif ($name -ceq 'stream/stock/projet.txt') { $format = 'MAPPER-PROJET1'; $limit = 128 }
+        elseif ($name -cmatch '^stream/stock/(?!mapper_)(?:hi@)?[a-z0-9_-]{1,112}\.(zdr|zbn|zmap|zdd)\z') {
             $format = 'RSC8-STOCK-' + $Matches[1].ToUpperInvariant(); $limit = 128MB; $facades++
+            if ($Matches[1] -cin @('zmap', 'zdd')) { $cartes++ }
         }
         if (!$format -or $entry.format -cne $format -or $entries.ContainsKey($name) -or
             ($entry.size -isnot [int] -and $entry.size -isnot [long]) -or $entry.size -le 0 -or $entry.size -gt $limit -or
@@ -67,10 +76,37 @@ function Lire-EntreesStreaming($Files) {
     }
     if (!$entries.ContainsKey('mapping.rmp') -or ($maillages -eq 0 -and $facades -eq 0) -or $maillages -gt 125 -or
         $registres -ne [Math]::Min(3, $maillages) -or $maillages + $registres + $facades -gt 128 -or $octets -gt 512MB -or
-        (($facades -gt 0) -ne $entries.ContainsKey('stream/stock/facades.txt')) -or $facades -eq 1) {
+        (($facades -gt 0) -ne $entries.ContainsKey('stream/stock/facades.txt')) -or $facades -gt 96 -or
+        ($entries.ContainsKey('stream/stock/projet.txt') -and $facades -eq 0) -or
+        (!$parcelles -and ($facades -eq 1 -or $cartes -gt 0))) {
         throw 'Dépendances du paquet de streaming invalides.'
     }
     return $entries
+}
+
+# Corrections d’occlusion ajoutées par le Mapper : le mapping se lance aussi sans elles.
+function Lire-StockFacultatif($Manifest) {
+    if ($Manifest.PSObject.Properties.Name -cnotcontains 'optionalFiles') { return @{} }
+    $placements = [pscustomobject]@{ name = 'mapping.rmp'; format = 'MAPLOADER_WORLD 3'; size = 1; sha256 = '0' * 64 }
+    $entries = Lire-EntreesStreaming (@($placements) + @($Manifest.optionalFiles))
+    $entries.Remove('mapping.rmp')
+    if (@($entries.Keys | Where-Object { !$_.StartsWith('stream/stock/', 'Ordinal') }).Count) { throw 'Fichiers facultatifs du mapping invalides.' }
+    return $entries
+}
+
+function Choisir-StockStreaming($Bundle, [string] $EmpreintePort) {
+    if (!$Bundle.optional -or $Bundle.optional.Count -eq 0) { return $Bundle }
+    $choisi = $Bundle.Clone()
+    $choisi.optional = @{}
+    $profil = $VersionsPortStreaming[$EmpreintePort]
+    if ($Bundle.stream -and $profil -and $profil.facades) {
+        $choisi.entries = Lire-EntreesStreaming (@($Bundle.entries.Values) + @($Bundle.optional.Values))
+    } elseif ($profil -and $profil.facades) {
+        Write-Warning "Les corrections d’occlusion de ce mapping ne sont pas chargées : en mode Histoire, elles demandent au moins un prop personnalisé, une façade ou une parcelle en streaming. Ce port convient. Le mapping est lancé sans elles."
+    } else {
+        Write-Warning "Les corrections d’occlusion de ce mapping ne sont pas chargées avec ce port. Le mapping est lancé sans elles."
+    }
+    return $choisi
 }
 
 function Lire-PaquetStreaming([string] $Folder, $Manifest) {
@@ -83,8 +119,11 @@ function Lire-PaquetStreaming([string] $Folder, $Manifest) {
     if ($entries.Values.format -ccontains 'RSC8-ZDR') {
         Assert-DossierStreaming (Join-Path $Folder 'stream/addon')
     }
-    Assert-FacadesDuPaquet (Join-Path $Folder 'stream') $entries
-    return @{ folder = $Folder; manifest = $Manifest; entries = $entries; stream = $true }
+    $optional = Lire-StockFacultatif $Manifest
+    $present = $entries
+    if ($optional.Count) { $present = Lire-EntreesStreaming (@($entries.Values) + @($optional.Values)) }
+    Assert-FacadesDuPaquet (Join-Path $Folder 'stream') $present
+    return @{ folder = $Folder; manifest = $Manifest; entries = $entries; optional = $optional; stream = $true }
 }
 
 function Assert-FacadesDuPaquet([string] $Stream, $Entries) {
@@ -101,6 +140,22 @@ function Assert-FacadesDuPaquet([string] $Stream, $Entries) {
             throw "Ressource stock inattendue - $($item.Name)"
         }
     }
+    Assert-LiaisonsStock (Join-Path $stock 'facades.txt') $Entries
+}
+
+# Chaque fichier remplacé doit avoir une seule ligne de provenance : nom, archive, clé et empreinte d’origine.
+function Assert-LiaisonsStock([string] $Fichier, $Entries) {
+    if ((Get-Item -LiteralPath $Fichier).Length -gt 32KB) { throw 'Provenance des ressources stock invalide.' }
+    $lus = @{}
+    foreach ($ligne in [IO.File]::ReadAllLines($Fichier)) {
+        $champs = $ligne.Split("`t")
+        if ($champs.Count -ne 4 -or $champs[0] -cin @('facades.txt', 'projet.txt') -or !$Entries.ContainsKey('stream/stock/' + $champs[0]) -or $lus.ContainsKey($champs[0]) -or
+            $champs[1] -cnotmatch '^[0-9a-f]{16}\z' -or $champs[2] -cnotmatch '^[0-9a-f]{16}\z' -or $champs[3] -cnotmatch '^[0-9a-f]{64}\z') {
+            throw "Provenance de ressource stock invalide - $($champs[0])"
+        }
+        $lus[$champs[0]] = $true
+    }
+    if ($lus.Count -ne @($Entries.Keys | Where-Object { $_ -cmatch '^stream/stock/(?!facades\.txt\z|projet\.txt\z)' }).Count) { throw 'Ressource stock sans provenance.' }
 }
 
 function Assert-ComposantStreaming([string] $Path, [string] $Hash) {
@@ -183,13 +238,14 @@ function Obtenir-EmpreintePortStreaming([string] $Port, $Fichiers) {
         throw "Ce port n’est pas qualifié pour le streaming. Versions prises en charge : $versions."
     }
     if (!$profil.facades -and 'stream/stock/facades.txt' -cin @($Fichiers.name)) {
-        throw ('Les façades en streaming exigent un profil qualifié pour ce type. VODKA {0} a été vérifié avec des props personnalisés.' -f $profil.version)
+        throw ('Les façades et les parcelles vidées en streaming exigent un profil qualifié pour ce type. VODKA {0} a été vérifié avec des props personnalisés.' -f $profil.version)
     }
     return $empreinte
 }
 
 function Nouveau-BacStreaming($Bundle, [string] $Jeu, [string] $Port, [string] $Dossier) {
     $original = Assert-Vodka $Port
+    $Bundle = Choisir-StockStreaming $Bundle (Get-FileHash -LiteralPath $original -Algorithm SHA256).Hash
     $empreintePort = Obtenir-EmpreintePortStreaming $original $Bundle.entries.Values
     $portFolder = Split-Path -Parent $original
     $game = (Resolve-Path -LiteralPath $Jeu).Path.TrimEnd('\')

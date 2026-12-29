@@ -1,19 +1,23 @@
-# GTA 6 Mapper 3.3.2
+# GTA 6 Mapper 3.4.0
 
 Éditeur Godot pour placer des objets, importer des GLB et exporter un mapping GTA VI. Interface en français et en anglais, pour Windows x64.
 
-## [Télécharger la version 3.3.2](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.3.2)
+## [Télécharger la version 3.4.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.4.0)
 
 | Objectif | Téléchargement |
 | --- | --- |
-| Ouvrir directement l’éditeur | [EXE autonome](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.2/GTA.6.Mapper.exe) |
-| Installer l’éditeur compilé, le PCK et tous les outils dans un dossier | [ZIP Windows](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.2/GTA6-Mapper-Windows-3.3.2.zip) |
-| Jouer à un mapping déjà exporté | [Kit VODKA](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.2/Kit-Props-Custom-VODKA-3.3.2.zip) |
-| Modifier et recompiler le Mapper | [Code source](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.2/GTA6-Mapper-Source-3.3.2.zip) |
+| Ouvrir directement l’éditeur | [EXE autonome](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.4.0/GTA.6.Mapper.exe) |
+| Installer l’éditeur compilé, le PCK et tous les outils dans un dossier | [ZIP Windows](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.4.0/GTA6-Mapper-Windows-3.4.0.zip) |
+| Jouer à un mapping déjà exporté | [Kit VODKA](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.4.0/Kit-Props-Custom-VODKA-3.4.0.zip) |
+| Modifier et recompiler le Mapper | [Code source](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.4.0/GTA6-Mapper-Source-3.4.0.zip) |
 
-Les deux éditions incluent le kit. Vérifie les fichiers non signés avec [SHA256SUMS.txt](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.3.2/SHA256SUMS.txt). Pour le ZIP, décompresse le dossier entier et ouvre **Lancer le Mapper.bat**. Pour l’EXE autonome, le bouton **↗** ouvre le dossier de travail. [Guide portable et compilation](docs/27_PORTABLE.md).
+Les deux éditions incluent le kit. Vérifie les fichiers non signés avec [SHA256SUMS.txt](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.4.0/SHA256SUMS.txt). Pour le ZIP, décompresse le dossier entier et ouvre **Lancer le Mapper.bat**. Pour l’EXE autonome, le bouton **↗** ouvre le dossier de travail. [Guide portable et compilation](docs/27_PORTABLE.md).
 
 Le [profil VODKA 0.9.1](docs/28_VODKA_091.md) prend en charge les paquets de props en streaming testés avec le jeu Xbox Series 1.0.2.1. Il reprend les réglages graphiques et sépare les sauvegardes. Le jeu et le port sont à fournir localement. Les remplacements de façades en streaming utilisent toujours la 0.5.5.
+
+## Remplacer un bâtiment du jeu
+
+**Monde → Vider la parcelle…** retire un bâtiment entier : ses morceaux, ses versions lointaines, ses collisions et les volumes d’occlusion invisibles qui faisaient disparaître des sols ou des murs selon la caméra. Trace un rectangle, analyse-le, garde les objets que tu veux, puis exporte. Les fichiers corrigés vont dans `stream/stock/` ; ton installation du jeu n’est jamais modifiée. Le résultat a été vérifié en jeu sur VI MP 0.4.0. En mode Histoire, une parcelle demande VODKA 0.5.5 et son rendu n’est pas encore vérifié. [Guide des parcelles et limites](docs/29_VIDER_UNE_PARCELLE.md)
 
 ## Exporter ou jouer sur un nouveau PC
 
@@ -40,6 +44,7 @@ Dans le catalogue, **Importer GLB…** ajoute un modèle à la catégorie **Prop
 Place le modèle puis sélectionne-le dans la scène. Dans **Taille du prop**, règle l’échelle uniforme de 25 à 400 %. L’inspecteur affiche les dimensions en mètres. Utilise **Collision en jeu** et **Destructible en jeu** pour régler chaque placement. Le projet enregistre ces choix.
 
 La **Caisse Kenney** incluse permet d’essayer le réglage sans importer de modèle. **Tester en jeu** dans l’inspecteur utilise le bac de développement local lorsqu’il est disponible. Le kit permet aussi de préparer une galerie avec la caisse, le seau et le panneau directionnel. [Guide du kit VODKA](Kit-Props-Custom-VODKA/README.md) · [Kenney Survival Kit, CC0](https://kenney.nl/assets/survival-kit).
+
 
 **Exporter vers un dossier…** produit les placements, les données de rendu et de collision et les textures diffuses. Un mapping de props utilise le dossier `stream/`. Tous les exemplaires d’un même GLB à la même taille partagent leur ressource, y compris d’un secteur à l’autre. En mode Histoire, un paquet de 8 192 placements et 125 variantes issues de 13 GLB a affiché 128 objets à chaque visite sur le parcours A–D–A. Les 75 contrôles de collision ont réussi. [Guide des props et de l’export](docs/26_GUIDE_EXPORT_VODKA.md)
 
@@ -71,7 +76,7 @@ Cette section sert à afficher la carte dans GTA6 Mapper pour éditer un projet.
 
 Une installation fraîche affiche **Carte non préparée** et quelques aperçus locaux tant que le fond et les modèles n’ont pas été générés. Les journaux de jeu concernent les tests en mode Histoire.
 
-Avec le ZIP Windows 3.3.2, décompresse l’archive dans un dossier où tu peux écrire et ouvre **Lancer le Mapper.bat**. Dans **Outils → Paramètres**, renseigne le dossier de ton jeu Xbox Series 1.0.2.1, celui qui contient `levels.rpf`, puis valide. Choisis ensuite **Outils → Préparer la carte**. Le ZIP contient OpenRAGE et Python, utilisés pour générer le fond et ses secteurs en local. Au premier lancement, prévois quelques Gio libres ainsi que le temps de construire l’index. Attends **Préparation de la carte terminée** avant de fermer le Mapper.
+Avec le ZIP Windows 3.4.0, décompresse l’archive dans un dossier où tu peux écrire et ouvre **Lancer le Mapper.bat**. Dans **Outils → Paramètres**, renseigne le dossier de ton jeu Xbox Series 1.0.2.1, celui qui contient `levels.rpf`, puis valide. Choisis ensuite **Outils → Préparer la carte**. Le ZIP contient OpenRAGE et Python, utilisés pour générer le fond et ses secteurs en local. Au premier lancement, prévois quelques Gio libres ainsi que le temps de construire l’index. Attends **Préparation de la carte terminée** avant de fermer le Mapper.
 
 Les prérequis et commandes ci-dessous servent à préparer le fond depuis une copie des sources.
 
@@ -109,7 +114,7 @@ En cas d’erreur Vulkan au démarrage, lance `& '.\Lancer le mappeur compile.ba
 | Prévisualiser les props et préparer le catalogue 3D | Décompresse l’archive Windows x64 de ViceRPF **0.3.0** dans `tools/vicerpf/vicerpf-v0.3.0-windows-x64/`. Garde `vicerpf.exe` et `vicerpf_mods.dll` dans ce dossier. [ViceRPF 0.3.0](https://github.com/0x000NULL/vicerpf/releases/tag/v0.3.0) |
 | Préparer les calques de référence SixNG | Place `sixng.exe` de l’archive Windows x64 **0.49.0** dans `tools/sixng/`. Ouvre **Outils → SixNG : préparer une zone…**. [SixNG 0.49.0](https://github.com/holdmysocks/SixNG/releases/tag/v0.49.0) |
 | Exporter les ouvertures de façade | Place `facade-native.exe` du kit dans `tools/facade-native/target/release/` ou recompile-le avec les étapes ci-dessous. |
-| Exporter les props personnalisés | Place `facade-native.exe` dans `Kit-Props-Custom-VODKA/bin/stream/` et `openrage-cli-facade.exe` dans `Kit-Props-Custom-VODKA/bin/`. Le premier doit prendre en charge `pack-stream-prop`, `pack-stream-registries` et `verify-stream-package`. Garde Godot 4.3 console dans `tools/godot/` pour exporter depuis le projet Godot. Le Mapper Windows utilise son propre exécutable pour cette étape. |
+| Exporter les props personnalisés | Place `facade-native.exe` dans `Kit-Props-Custom-VODKA/bin/stream/` et `openrage-cli-facade.exe` dans `Kit-Props-Custom-VODKA/bin/`. Le premier doit prendre en charge `pack-stream-prop`, `pack-stream-registries` et `verify-stream-package`, ainsi que `clear-plot` et `inspect-plot` pour les parcelles et l’occlusion. Copie aussi `vocabulary.txt` dans `Kit-Props-Custom-VODKA/bin/stream/names/`. Garde Godot 4.3 console dans `tools/godot/` pour exporter depuis le projet Godot. Le Mapper Windows utilise son propre exécutable pour cette étape. |
 
 Pour améliorer la recherche de props par nom sur une installation neuve, construis une fois l’index ViceRPF avec le même chemin `$jeu`. Ses données sont enregistrées dans `%LOCALAPPDATA%\vicerpf`.
 
@@ -121,17 +126,20 @@ Pour améliorer la recherche de props par nom sur une installation neuve, constr
 
 ## Recompiler les outils Rust à partir du kit
 
-Installe Rust avec Rustup, les outils C++ pour le bureau de Visual Studio avec MSVC x64 et un SDK Windows. Cargo peut télécharger ses dépendances au premier build. [Rustup](https://rustup.rs/) · [Prérequis MSVC](https://rust-lang.github.io/rustup/installation/windows-msvc.html)
+Installe Git pour Windows, Rust avec Rustup, les outils C++ pour le bureau de Visual Studio avec MSVC x64 et un SDK Windows. Cargo peut télécharger ses dépendances au premier build. [Rustup](https://rustup.rs/) · [Prérequis MSVC](https://rust-lang.github.io/rustup/installation/windows-msvc.html)
 
-Le dépôt contient les sources propres au mappeur. Pour recompiler les deux outils natifs, récupère les espaces de travail OpenRAGE correspondants auprès du mainteneur du kit, dans `tools/openrage-facade-src/` et `tools/openrage-src/`. Ils contiennent les révisions et adaptations utilisées ici. Les binaires déjà compilés du kit permettent d’activer ces fonctions directement.
+Le script ci-dessous récupère la révision publique d’[OpenRage](https://github.com/ragetools/openrage) utilisée par l’outil des façades et des parcelles, lui applique `tools/openrage-facade.patch`, lance les tests, puis compile. C’est aussi ce que fait GitHub pour chaque version publiée.
 
 ```powershell
-rustup toolchain install 1.98.1-x86_64-pc-windows-msvc
-cargo +1.98.1 build --release --locked --manifest-path tools/facade-native/Cargo.toml
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-facade-native.ps1 -Output .\build\facade-native.exe -Test
+```
 
+Pour recompiler l’outil du détail automatique, demande au mainteneur du kit l’espace de travail correspondant, à placer dans `tools/openrage-src/`.
+
+```powershell
 rustup toolchain install 1.100.1-x86_64-pc-windows-msvc
 cargo +1.100.1 build --release --locked --manifest-path tools/openrage-src/crates/mapper-stream/Cargo.toml
 Copy-Item tools/openrage-src/target/release/mapper-stream.exe tools/mapper-stream-6.exe
 ```
 
-`facade-native.exe` est produit directement dans `tools/facade-native/target/release/`. Si tu as déjà une installation du mappeur configurée, tu peux y copier le nouvel EXE et le PCK dans son dossier `build` pour retrouver ses outils et son cache.
+Copie `facade-native.exe` dans `Kit-Props-Custom-VODKA/bin/` et `Kit-Props-Custom-VODKA/bin/stream/`. Si tu as déjà une installation du mappeur configurée, tu peux y copier le nouvel EXE et le PCK dans son dossier `build` pour retrouver ses outils et son cache.

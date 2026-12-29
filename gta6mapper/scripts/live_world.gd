@@ -9,8 +9,11 @@ const MAP_SURFACE = preload("res://scripts/map_surface.gd")
 var edits: Dictionary = {}
 var edits_by_model: Dictionary = {}
 var world_records: Dictionary = {}
+# The edited originals displayed since the start and their identical neighbours, kept when their area unloads.
+var edit_surroundings: Dictionary = {}
 var replacements: Dictionary = {}
 var compare_original := false
+var plots: Array = []
 var geometry_jobs: Dictionary = {}
 var geometry_cache: Dictionary = {}
 var geometry_thread: Thread
@@ -441,7 +444,7 @@ func add_edit_placements(next: Dictionary, eye: Vector3) -> void:
 		next[model].additional = additional
 		next[model].signature = hash([next[model].signature, additional])
 
-func set_edits(source: Dictionary, layers: Dictionary, original: bool) -> void:
+func set_edits(source: Dictionary, layers: Dictionary, original: bool, areas := []) -> void:
 	var filtered := {}
 	var by_model := {}
 	for id in source:
@@ -455,6 +458,13 @@ func set_edits(source: Dictionary, layers: Dictionary, original: bool) -> void:
 		if edits_by_model[model] != by_model.get(model, {}) or original != compare_original: affected[model] = true
 	for model in by_model:
 		if not edits_by_model.has(model): affected[model] = true
+	var shown_plots := [] if original else areas.duplicate(true)
+	if shown_plots != plots:
+		var boxes := (plots + shown_plots).map(func(plot): return MapperPlot.world_box(plot))
+		for model in groups:
+			var bounds: AABB = groups[model].get_meta("bounds", AABB())
+			if groups[model].get_meta("plot_hidden", false) or boxes.any(func(box): return box.intersects(bounds)): affected[model] = true
+		plots = shown_plots
 	edits = filtered
 	edits_by_model = by_model
 	compare_original = original
@@ -477,13 +487,29 @@ func drop_group(model: String) -> void:
 	group.queue_free()
 	groups.erase(model)
 
+func remember_surroundings(records: Dictionary, edits: Dictionary) -> void:
+	for id in edits:
+		if not records.has(id) or records[id].get("relocated", false): continue
+		var at: Vector3 = MapperWorldEdit.unpack_transform(records[id].base.origin).origin
+		for other in records.values():
+			if other.get("relocated", false): continue
+			if at.distance_to(MapperWorldEdit.unpack_transform(other.base.origin).origin) <= MapperRuntimeExport.DEFAULT_RADIUS:
+				edit_surroundings[other.id] = {"id": other.id, "base": other.base}
+
+# What the export checks: it does not depend on where the camera is.
+func export_records() -> Dictionary:
+	var known := world_records.duplicate()
+	known.merge(edit_surroundings, true)
+	return known
+
 func mount_model(model: String) -> void:
 	if not wanted.has(model): return
 	var model_edits: Dictionary = {} if compare_original else edits_by_model.get(model, {})
-	var holder := INSTANCES.mount_group(model, wanted[model], definitions[model].parts, model_edits, resolve_edit_parts)
+	var holder := INSTANCES.mount_group(model, wanted[model], definitions[model].parts, model_edits, resolve_edit_parts, plots)
 	add_child(holder)
 	groups[model] = holder
 	world_records.merge(holder.get_meta("world_records", {}), true)
+	remember_surroundings(holder.get_meta("world_records", {}), model_edits)
 	lru.erase(model)
 	lru.append(model)
 	if first_visible_ms < 0: first_visible_ms = Time.get_ticks_msec() - request_started

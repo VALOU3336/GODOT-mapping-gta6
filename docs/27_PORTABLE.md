@@ -8,7 +8,7 @@ Au premier lancement, **Choose your language** s’affiche en anglais. Choisis *
 
 Pour afficher la carte réelle, choisis dans **Outils → Paramètres** le dossier de ta propre installation compatible **GTA VI Xbox Series 1.0.2.1** qui contient `levels.rpf`, puis **Outils → Préparer la carte**. Prévois plusieurs Gio libres. Le jeu reste en lecture seule. La carte et ses ressources ne sont pas incluses. Sans le jeu, tu peux essayer l’éditeur, le modèle d’exemple et travailler sur tes données dans une scène vide.
 
-Le menu **Projet → Exporter vers un dossier…** génère un dossier de mapping distinct ; partage ce dossier complet. La version 3.3.2 inclut le kit d’export des props. Pour le jeu, utilise ta propre installation et consulte le [guide VODKA 0.9.1](28_VODKA_091.md). SixNG est optionnel et fourni séparément.
+Le menu **Projet → Exporter vers un dossier…** génère un dossier de mapping distinct ; partage ce dossier complet. La version 3.4.0 inclut le kit d’export des props. Pour le jeu, utilise ta propre installation et consulte le [guide VODKA 0.9.1](28_VODKA_091.md). SixNG est optionnel et fourni séparément.
 
 Cet EXE de test est non signé. Compare son SHA-256 avec celui livré. Si un outil de sécurité le bloque, ne désactive pas la protection.
 
@@ -20,14 +20,15 @@ On first launch, **Choose your language** appears in English. Choose **English**
 
 To show the real map, go to **Tools → Settings** and select your own compatible **GTA VI Xbox Series 1.0.2.1** installation containing `levels.rpf`. Then use **Tools → Prepare map**. Allow several GiB of free space. The game folder stays read-only. No game map or resources are included. Without the game, you can still explore the editor, use its example prop and edit your data in an empty scene.
 
-**Project → Export to folder…** produces a separate mapping folder; share that folder in full. Version 3.3.2 includes the custom prop kit. Playing requires your own game and VODKA installation. See the [0.9.1 guide](28_VODKA_091.md). SixNG is optional and separate.
+**Project → Export to folder…** produces a separate mapping folder; share that folder in full. Version 3.4.0 includes the custom prop kit. Playing requires your own game and VODKA installation. See the [0.9.1 guide](28_VODKA_091.md). SixNG is optional and separate.
 
 This test EXE is unsigned. Compare the SHA-256 supplied with the file. If security software blocks it, do not disable your protection.
 
 ## Build from the project
 
 On Windows x64 with Visual Studio 2022 C++ tools and Python 3.12+, run `python scripts/portable_inputs.py --out <dependencies-folder>`, then
-`python scripts/build-portable.py --inputs <dependencies-folder> --output "GTA 6 Mapper.exe" --stage-root <staging-folder> --test`.
+`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-facade-native.ps1 -Output <native-tool>` and
+`python scripts/build-portable.py --inputs <dependencies-folder> --output "GTA 6 Mapper.exe" --stage-root <staging-folder> --facade-native <native-tool> --test`. The native tool is compiled from this checkout and a pinned public OpenRage revision, not taken from the 3.3.0 package. Rust and Git are required.
 An authorised PNG-encoded ICO can be passed explicitly as `--icon <path>`.
 The packager produces a single EXE, the full Windows ZIP and the kit ZIP. It verifies official packages and does not read any game path or local cache.
 See `portable-licenses.txt` for attributions and corresponding source.

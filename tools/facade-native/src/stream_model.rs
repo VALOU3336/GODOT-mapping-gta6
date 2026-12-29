@@ -12,6 +12,9 @@ use or_io::gta6::headerless::{
 use super::{prop_trial, read, stream_mesh_integrity, stream_registry, Result};
 
 const VIRTUAL: u64 = 0x5000_0000;
+/// The shader of the material whose UVs cover the whole mesh. Its other textures are dirt, relief and
+/// wear painted for the game's own model: on another mesh they stretch into dark streaks.
+const PAINTED: u32 = 0xfb0d_7769;
 const DISTANCES: [f32; 3] = [24.0, 65.0, 145.0];
 
 pub(super) fn pack(
@@ -71,6 +74,9 @@ pub(super) fn pack(
     }
     expected[0].texture_keys[0] = Some(key);
     put_word(virtual_section, binding, VIRTUAL + embedded as u64)?;
+    if expected[0].name_hash == PAINTED {
+        clear_borrowed(virtual_section, binding, &mut expected[0].texture_keys)?;
+    }
     let offset = virtual_section.len().next_multiple_of(16);
     virtual_section.resize(offset, 0);
     let drawable_name = format!("{name}.#dr");
@@ -121,6 +127,28 @@ pub(super) fn pack(
         "{name} · {old_counts:?} triangles · albédo {width} × {height}, {} niveaux",
         samples.len()
     );
+    Ok(())
+}
+
+/// Unbinds every texture but the first, which is the model's own.
+fn clear_borrowed(bytes: &mut [u8], binding: usize, keys: &mut [Option<u64>]) -> Result<()> {
+    for (slot, key) in keys.iter_mut().enumerate().skip(1) {
+        let at = binding + slot * 8;
+        match *key {
+            Some(expected) => {
+                let texture = pointer(bytes, pointer(bytes, at)? + 0x30)?;
+                if word(bytes, texture + 8)? != expected {
+                    return Err("Une texture du matériau ne correspond pas au profil converti".into());
+                }
+                put_word(bytes, at, 0)?;
+                *key = None;
+            }
+            None if word(bytes, at)? != 0 => {
+                return Err("Une liaison de texture du matériau est illisible".into());
+            }
+            None => {}
+        }
+    }
     Ok(())
 }
 
@@ -253,4 +281,40 @@ fn write_loose(sections: Rpf9Sections, output: &Path) -> Result<()> {
     let file_data = super::stream_resource::stored_rsc8(sections, 0xb1)?;
     let mut file = fs::OpenOptions::new().create_new(true).write(true).open(output)?;
     Ok(file.write_all(&file_data)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Three texture slots at 0: the model's own, a borrowed one, an empty one.
+    fn bindings(borrowed: u64) -> Vec<u8> {
+        let mut bytes = vec![0; 0x100];
+        for (at, value) in [
+            (0x00, VIRTUAL + 0x20),
+            (0x08, VIRTUAL + 0x60),
+            (0x90, VIRTUAL + 0xc0),
+            (0xc8, borrowed),
+        ] {
+            put_word(&mut bytes, at, value).unwrap();
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_model_keeps_no_texture_of_the_material_it_borrows() {
+        let mut bytes = bindings(42);
+        let mut keys = [Some(7), Some(42), None];
+        clear_borrowed(&mut bytes, 0, &mut keys).unwrap();
+        assert_eq!(keys, [Some(7), None, None]);
+        assert_eq!(word(&bytes, 0).unwrap(), VIRTUAL + 0x20);
+        assert_eq!(word(&bytes, 8).unwrap(), 0);
+        assert_eq!(bytes[0x18..], bindings(42)[0x18..]);
+    }
+
+    #[test]
+    fn an_unexpected_texture_is_refused() {
+        assert!(clear_borrowed(&mut bindings(43), 0, &mut [Some(7), Some(42), None]).is_err());
+        assert!(clear_borrowed(&mut bindings(42), 0, &mut [Some(7), None, None]).is_err());
+    }
 }

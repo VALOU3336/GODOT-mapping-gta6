@@ -120,7 +120,7 @@ if ($MappingCourant -and (!$PaquetMapping -or (Test-Path -LiteralPath $PaquetMap
     throw 'Le dossier exporte contient deja les placements de son mapping.'
 }
 if (!$PaquetMapping) { $PaquetMapping = $PSScriptRoot }
-$bundle = Lire-PaquetMapping $PaquetMapping
+$bundle = Choisir-StockStreaming (Lire-PaquetMapping $PaquetMapping) $portHash
 foreach ($name in $bundle.entries.Keys) { Assert-FichierMapping (Join-Path $bundle.folder $name) $bundle.entries[$name] }
 if ($bundle.stream) {
     if ($ArchivePreparee -or $PlacementsMapping) {
