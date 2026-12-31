@@ -8,8 +8,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = "Kit-Props-Custom-VODKA/"
-DEV_LOADER = "DC0066780809D7A9D7FF432FEE344CA8F8715A076670070D1B2069DCF34F91AC"
-VERSION = "3.4.0"
+DEV_LOADER = "CC5F27A0374375ED8FC7B449483FFFD449BC267B4F23A9E9A430274620DBB43E"
+VERSION = "3.5.0"
 
 def sha(blob):
     return hashlib.sha256(blob).hexdigest().upper()
@@ -92,6 +92,7 @@ def write_zip(path, files):
 def package_windows(folder, binary, payload):
     docs = {name: (ROOT / name).read_bytes() for name in (
         "docs/26_GUIDE_EXPORT_VODKA.md", "docs/28_VODKA_091.md", "docs/29_VIDER_UNE_PARCELLE.md",
+        "docs/30_TERRAFORMING.md",
         "docs/images/guide-export-vodka/confirmation-export.png", "docs/images/guide-export-vodka/menu-export.png",
         "scripts/launch-prop-mapping.ps1")}
     kit = {k:v for k,v in payload.items() if k.startswith(KIT)}

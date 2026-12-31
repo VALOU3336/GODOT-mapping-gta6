@@ -1,0 +1,63 @@
+# Terraforming expérimental · Mapper 3.5.0
+
+## Essayer la sculpture
+
+Commence un nouveau projet, va sur une zone dégagée et attends que ses détails soient visibles. Pour partir d’un exemple, télécharge [Ile-Littoral.json](https://github.com/VALOU3336/GODOT-mapping-gta6/blob/v3.5.0/docs/exemples/Ile-Littoral.json) et ouvre-le depuis l’accueil avec **Ouvrir un fichier…**. L’île est au large de Vice City, autour de X = 2460, Y = 224, Z = 3,20 m. Ses 73 carrés descendent sous le niveau de l’eau. Le sable et la roche utilisent une texture de ton jeu : si elle manque dans ton cache, le Mapper affiche **Sol absent** et tu dois choisir ces deux sols dans la ville avant d’exporter.
+
+1. Clique sur **Terrain** en haut de la fenêtre, ou appuie sur **T**. Le cercle rose montre la taille du pinceau : règle-la avec **Ctrl + molette** ou le curseur **Taille**. Glisse avec le bouton gauche, puis relâche. Chaque passage peut être annulé par Ctrl + Z et rétabli par Ctrl + Y.
+2. Les outils sont en bas, et sur les touches **1 à 6**. **Élever** ajoute de la hauteur. **Abaisser** retire cette surépaisseur jusqu'au niveau de départ. **Lisser** atténue les irrégularités. Avec **Aplanir**, saisis la hauteur visée ou prélève-la sur la carte avec la pipette ou Ctrl + clic. À force maximale, le centre du pinceau rejoint la cible dans les limites du relief ajouté.
+3. Pour peindre, clique directement sur un des quatre sols. L’herbe produit des touffes en 3D, le sable de petites ondulations, la roche des facettes et la terre de légères irrégularités. Les couleurs de départ sont procédurales. L’herbe sert de fond aux carrés. Un carré complet couvre 4 × 4 m, y compris au bord du pinceau.
+4. Pour une texture réelle, active le détail automatique et laisse le Mapper terminer le chargement des matériaux. Choisis le sol à remplacer, clique sur **Prendre un sol du jeu**, puis sur un sol détaillé de la ville. Choisis une vignette. Ce changement s’applique à **tout le projet**. Les images du cache existant doivent être disponibles à la réouverture et lors d'une nouvelle compilation. Quand une image manque, le sol s’appelle **Sol absent** et un aperçu procédural le remplace. Pour retrouver les données, recharge la zone source ou remets le sol d’origine avec la flèche.
+5. Le menu **…** affiche les collisions : les triangles sous les brins d’herbe. La végétation décorative ne bloque pas le personnage.
+6. **Gommer** réinitialise les points sous le pinceau. **… → Retirer tout le terrain** remet les sols et le relief à zéro. **Voir l’original** masque les changements. Le compteur de carrés cadre tout le terrain. Échap quitte le pinceau.
+
+## Export et conditions d'essai
+
+**Exporter → Partager un dossier** produit les données de streaming habituelles. Pour l'essai sur VODKA 0.9.1, utilise un projet sans façade ni vidage de parcelle et le kit compatible. Laisse les contrôles de version, d'empreinte, de chemins et de taille actifs. Pour revenir au monde d'origine, quitte la session d'essai puis démarre normalement le port installé.
+
+- Le terrain est une surface ajoutée. Le sol, la végétation, la circulation, l'eau et les routes existantes restent en place. Choisis un sol dégagé, sans pont ni toit. L'échantillonnage prend la surface rencontrée dans une bande verticale de 6 m autour du point de départ. Une zone trop accidentée peut nécessiter plusieurs passages.
+- Les points de sculpture sont espacés de 1 m. Le sol est subdivisé tous les 25 cm pour les détails et la collision. La surépaisseur sculptée va de 0 à 16 m et le décalage de base vaut 2,5 cm. La collision est une surface ouverte. Évite de laisser les bords suspendus.
+- Au maximum 252 carrés, ou tuiles, par projet. Les variantes de props partagent ce budget. Les trois niveaux conservent 512 triangles de sol par tuile. Les touffes passent de 768 au maximum à 144, puis disparaissent. La densité dépend de la peinture et de la pente.
+- Chaque tuile embarque une image de couleur de 512 × 512 pixels avec des marges et des niveaux de réduction. Le Mapper génère les ondulations, les facettes et les brins. Utilise des matériaux que tu peux partager pour un export distribué.
+- Pour le format de terrain 3, utilise le chargeur et l’outil natif de cette version avec VODKA 0.9.1 et Xbox Series 1.0.2.1. L’outil relit les trois maillages et reconstruit la collision avant activation. Les projets antérieurs restent lisibles. Réexporte-les pour activer le nouveau chargement.
+
+## Fonctionnement du profil 3
+
+- **Shader de plage** — Sur une tuile dont les 25 points contiennent au moins 95 % de sable chacun, l’export reprend le premier effet de `n01_e05_004_hd` (`0x61fad45c`) dans les archives installées. Il relie quatre entrées de texture à l’image locale du sable et conserve les autres dépendances du matériau. Les coordonnées de texture sont réduites à 1/128 pour tenir compte de la répétition de l’effet. Les tuiles mixtes, la roche et l’herbe utilisent le matériau de prop pour conserver le mélange peint. La prévisualisation Godot reste approximative.
+
+- **Arrivée** — Un déplacement supérieur à 32 m vers une tuile absente déclenche son chargement prioritaire avec les tuiles adjacentes à moins de 45 cm. Le chargeur maintient temporairement le personnage ou son véhicule et demande les collisions au jeu. Il attend 150 ms de disponibilité continue, avec une limite de 8 s. F7 désactive le mapping. Vise au-dessus du sol, car ce système ne corrige pas une altitude de destination située sous la surface.
+- **Sable** — Chaque triangle où le poids du sable domine reçoit le matériau de collision `0x1084`, observé sur la plage sèche de `n01_e05_9`. Les autres conservent le matériau 0. Il s’agit du choix d’un matériau physique du jeu. L’adhérence des pneus, les traces, les effets de particules et la déformation restent à mesurer séparément.
+- **Herbe** — Les brins courts font partie de la surface. Les grandes touffes sont des maillages séparés sans collision, animés selon la vitesse du vent renvoyée par le jeu, à 20 Hz dans un rayon de 35 m. Le modèle partagé occupe une variante supplémentaire. La limite est de 96 touffes dans le budget de 240 placements. L’aperçu Godot anime les brins avec son propre shader.
+
+## Vérifications du profil 3
+
+Essais en mode Histoire sur VODKA 0.9.1, Xbox Series 1.0.2.1, profil privé, Series S en 1280 × 720, ray tracing désactivé. Les autres versions et VI MP restent à qualifier.
+
+- **Parcelle témoin** — Avec le chargeur final, deux téléportations à la jonction de quatre tuiles ont retenu le personnage pendant 1,58 puis 4,13 s. Le personnage est resté sur le relief. Le shader précédent `0xb21f1ba5` donnait un sable presque blanc. La comparaison de quatre échelles du second effet a permis de supprimer le quadrillage apparent. Les deux vues prises avant et après le passage du personnage ne montrent pas de nouvelles empreintes nettes.
+- **Premier essai en mer** — L’arrivée au croisement de quatre tuiles a pris 1,36 s. Les 48 impacts mesurés étaient à moins de 0,05 mm du maillage. Sur les vues aériennes, les 61 tuiles s’arrêtaient trop près de la surface. Les bords de l’île ont donc été prolongés vers le fond marin et un sable plus fin a été choisi.
+- **Île livrée** — 40 tuiles avec le shader de plage et 33 avec le matériau mixte. Les collisions contiennent 29 697 triangles de sable et 7 679 autres. Les 30 touffes mobiles partagent un maillage. Les 74 maillages et les trois registres ont été relus avant activation.
+- **Téléportation** — En partant du point de sauvegarde (1675,63 / 1241,52), les quatre tuiles du centre de l’île ont retenu le personnage pendant 1,343 s. Le personnage s’est stabilisé à Z = 3,55 m, sur le relief. Après un retour au point de sauvegarde puis un second saut vers l’île, la durée mesurée était à nouveau de 1,343 s. Le journal comptait 112 créations à la première visite et 224 après la seconde. La protection concerne le sol à l’arrivée. Le reste de la carte se charge progressivement. Les essais ont été faits à pied.
+- **Rendu, textures et distance** — Le terrain reste visible sur la vue à environ 80 m puis au retour au ras du sol. Le relief rocheux, les brins courts et le mouvement des grandes touffes sont visibles de près. Une différence de teinte reste visible à la jonction du shader natif de plage et des tuiles mixtes, surtout au bord de l’eau. Les seuils précis des niveaux de détail restent à mesurer.
+- **Collisions** — Après chargement, 24 sondes sur un profil transversal, 24 aux raccords et 24 au rivage. Les 72 rayons verticaux (masque 511, ±8 cm autour du triangle interpolé) ont touché la surface. Écart absolu moyen de 0,0195 mm et maximum de 0,0673 mm. Ce contrôle valide uniquement ces points. Il ne mesure ni la suspension d’un véhicule ni la profondeur des traces dans le sable.
+
+Dans la préversion locale, le dossier **Essai Histoire** contient les vues en jeu, la vidéo du vent et le relevé `Collisions.csv`. Le projet modifiable se trouve dans `projects`. Pour rejouer, quitte toute session VODKA existante puis utilise **Ile-Littoral-export → Ile-Littoral - Export → Jouer avec ce mapping.bat**. Rejoins les coordonnées indiquées en haut de ce document. L’export ne téléporte pas automatiquement le joueur.
+
+## Historique de l’essai Histoire du profil 2 sur VODKA 0.9.1
+
+Essai local sur Xbox Series 1.0.2.1, profil privé, Series S en 1280 × 720, ray tracing désactivé. Les 16 tuiles ont été placées sur un plan de test à 4 m. Cette butte traverse une cour existante. Les bords suspendus et les plantes du jeu qui dépassent du sable viennent du choix du plan de démonstration.
+
+- **Rendu et textures** — Brins courbés visibles de près, sable ondulé et relief rocheux éclairés. L’image de couleur reste sensible à la résolution de l’atlas. Le profil de prop n’emploie pas les couches de matériau complètes du terrain natif.
+- **Distance** — Surface visible en rapprochant la caméra après des vues à environ 42 et 80 m. La disparition des touffes lointaines est prévue. Les seuils exacts de changement de niveau en déplacement restent à qualifier.
+- **Collision chargée** — 72 sondes verticales, dont 24 le long de la pente à Y = 224,23 et 24 sur les raccords. Après création des 16 placements, rayons de 8 cm au-dessus à 8 cm au-dessous de la hauteur prédite, masque 511. Les 72 impacts sont à moins de 0,05 mm du triangle interpolé. L'écart maximal sur les 24 points de pente était de 20,37 cm avec les anciennes colonnes. Les deux versions ont des détails de surface différents. Les mesures comparent chaque version à son propre maillage.
+- **Chargement** — La création des 16 placements a pris environ 4,7 s entre le premier et le dernier dans cet essai. Après téléportation immédiate, le personnage s’est retrouvé sous la surface alors que seulement quatre placements étaient prêts. Approcher depuis le sol d’origine et attendre la fin du chargement. Après chargement, le personnage tient sur la pente et au sommet.
+- **Limites** — La conduite, la reconnexion, les autres ports et VI MP restent à vérifier. Pour le multijoueur, prévoir un contrôle de disponibilité de la collision avant de placer un joueur sur le relief. Le test n’établit aucune garantie sur un autre exécutable ou d’autres archives.
+
+## Préparation de VI MP
+
+Le champ `terrain` du projet versionne une grille en mètres dans le repère du jeu. Les clés des tuiles et des sommets sont des couples X,Y entiers. Chaque point stocke l'altitude de référence, la surépaisseur et quatre poids normalisés. Chaque canal utilise un identifiant procédural ou une empreinte SHA-256 d'atlas et le numéro de quadrant. Aucun chemin d'installation ni exécutable de port n'est requis pour décrire le relief.
+
+Le champ `terrain` du manifeste décrit les dépendances des tuiles et leurs identifiants de placement dans `mapping.rmp`. Les fichiers de rendu contiennent la texture et les collisions. Le tableau `files` donne les longueurs et empreintes des fichiers. Les registres et le profil de montage restent ceux de l'adaptateur de streaming. Cette version ne change pas VI MP. Une intégration future devra vérifier les limites et capacités du port, résoudre les chevauchements entre ressources et tester la concordance entre clients.
+
+## Contrôles de développement
+
+Dans une copie isolée configurée pour les essais, importer le projet Godot 4.3 puis exécuter `res://tests/terrain.gd` et `res://tests/terrain_ui.gd` avec `--headless --script`, puis `-- --test-mode`. Le premier accepte aussi `--native` après le séparateur, avec le kit et le jeu configurés. La variable facultative `MAPPER_TEST_TERRAIN_ATLAS` désigne l'empreinte d'un atlas déjà préparé localement.

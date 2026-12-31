@@ -55,6 +55,32 @@ struct Game {
     };
 
     std::vector<Door> doors;
+    struct Tuft {
+        EntityRef ref;
+        uint64_t model;
+        Point root;
+        float heading;
+    };
+    std::vector<Tuft> tufts;
+    ULONGLONG next_wind{};
+
+    void update_grass(Point player, ULONGLONG now) {
+        if (tufts.empty() || now < next_wind) return;
+        next_wind = now + 50;
+        const float t = float(now % 3600000) * .001f;
+        const float speed = MISC::GET_WIND_SPEED();
+        if (!std::isfinite(speed)) return;
+        const float gain = std::clamp(speed * .039f, 0.f, .14f);
+        std::erase_if(tufts, [&](const Tuft& g) {
+            auto object = entity(g.ref);
+            if (!exists(g.ref) || game_api::entity_model(object)!=g.model) return true;
+            if (distance_squared(player,g.root)>35.f*35.f) return false;
+            float phase = t*2.1f + .86f*g.root.x - .52f*g.root.y;
+            float bend = gain*(.65f*std::sin(phase)+.35f*std::sin(phase*1.71f));
+            ENTITY::SET_ENTITY_ROTATION(object,{bend*.42f,bend,g.heading,0.f},2,FALSE);
+            return false;
+        });
+    }
 
     bool prepare_prop(const Spawn& s) const {
         if (!s.prop || !s.prop->collision) return true;
@@ -68,6 +94,32 @@ struct Game {
     }
 
     bool configure_prop(Entity created, const Spawn& s) const {
+        // spawnObject may add the model's collision radius to the authored pivot.
+        // A tree already placed at the terrain surface must keep that pivot.
+        if (exact_palm(s)) {
+            if (!nativeExists(0x53E25C7ADC65CCAEull) || !nativeExists(0x6C660BB25792A0F9ull)
+                || !nativeExists(0x294E68AB82610485ull)) return false;
+            const auto before = point(ENTITY::GET_ENTITY_COORDS(created, FALSE));
+            ENTITY::FREEZE_ENTITY_POSITION(created, TRUE);
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(created, game_point(s.at), FALSE, FALSE, FALSE, -1.f);
+            const auto placed = point(ENTITY::GET_ENTITY_COORDS(created, FALSE));
+            log("palm pivot " + s.name + " x " + std::to_string(s.at.x) + " y " + std::to_string(s.at.y)
+                + " target " + std::to_string(s.at.z) + " before " + std::to_string(before.z)
+                + " after " + std::to_string(placed.z));
+            return valid(placed) && distance_squared(placed, s.at) <= 0.02f * 0.02f;
+        }
+        if (!s.prop && s.type == 0 &&
+            (s.name == "coast_veg_bush_elephant_grass_med_01" || s.name == "coast_veg_bush_reeds_med_02")
+            && s.model == name64(std::string_view(s.name).substr(6))) {
+            if (!nativeExists(0x53E25C7ADC65CCAEull) || !nativeExists(0x294E68AB82610485ull)
+                || !nativeExists(0xF6BAC47309907DF6ull) || !nativeExists(0xF0BA562555D0522Cull)) return false;
+            ENTITY::FREEZE_ENTITY_POSITION(created, TRUE);
+            ENTITY::SET_ENTITY_COLLISION(created, FALSE, TRUE, TRUE);
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(created, game_point(s.at), FALSE, FALSE, FALSE, -1.f);
+            if (!ENTITY::GET_ENTITY_COLLISION_DISABLED(created)) return false;
+            log("native vegetation " + s.name);
+            return true;
+        }
         if (!s.prop) return true;
         constexpr std::array<uint64_t,11> required{
             0x58378840A04BF80Full, 0xD56B797C20DBF2F3ull,
@@ -116,6 +168,13 @@ struct Game {
                     vh::invoke<void>(delete_entity_id, &created);
                     return {};
                 }
+                if (s.prop && s.prop->exact_pivot && !s.prop->collision && !s.prop->damageable
+                    && (s.name == "mapper_wind_grass_03" || s.name == "mapper_wind_grass_04")
+                    && s.model == name64(s.name)
+                    && nativeExists(0x0121BBE16337CEB2ull) && nativeExists(0xFBEEAF5B004818B1ull)) {
+                    tufts.push_back({reference(created),s.model,s.at,radians(s.heading)});
+                    log("wind patch " + s.name);
+                }
                 const float swing = door_swing(s.model);
                 if (swing != 0.f && nativeExists(0x294E68AB82610485ull)) {
                     ENTITY::FREEZE_ENTITY_POSITION(created, TRUE);
@@ -127,6 +186,7 @@ struct Game {
     }
 
     bool remove(EntityRef ref, const Spawn& spec) {
+        std::erase_if(tufts, [ref](const Tuft& g) { return g.ref.a == ref.a && g.ref.b == ref.b; });
         auto owned = entity(ref);
         std::erase_if(doors, [ref](const Door& door) {
             return door.ref.a == ref.a && door.ref.b == ref.b;
@@ -169,6 +229,68 @@ struct Game {
             }
             return false;
         });
+    }
+};
+
+// A streamed spawn can yield for several frames. Protect only a discontinuous
+// arrival, before calling spawnObject. Never freeze ordinary travel or swimming.
+struct Arrival {
+    Entity held{};
+    Point target{};
+    std::optional<Point> previous;
+    ULONGLONG deadline{}, ready_since{};
+    bool active() const { return held.valid(); }
+    void release(const char* reason) {
+        if (!active()) return;
+        if (ENTITY::DOES_ENTITY_EXIST(held)) ENTITY::FREEZE_ENTITY_POSITION(held, FALSE);
+        held = {};
+        log(reason);
+    }
+
+    void update(Runtime& runtime, Entity player, Point at, ULONGLONG now) {
+        if (!runtime.has_terrain() || !valid(at)) {
+            release("arrival cancelled");
+            previous.reset();
+            return;
+        }
+        const bool jumped = !previous || distance_squared(at,*previous)>32.f*32.f;
+        previous = at;
+        if (active() && (now>=deadline || distance_squared(target,at)>36.f)) {
+            release(now>=deadline ? "arrival timeout" : "arrival moved");
+        }
+        if (!jumped && !active()) return;
+        if (!runtime.footprint(at).tiles) { release("arrival outside terrain"); return; }
+        // Include the first steps away from the destination in the hold.
+        const auto footprint = runtime.footprint(at, arrival_margin);
+        if (!active()) {
+            if (footprint.ready() || !nativeExists(0xAD4630A3414E9FF6ull)
+                || !nativeExists(0x5F09479E79B97520ull)
+                || !nativeExists(0x294E68AB82610485ull)) return;
+            auto subject = player;
+            if (PED::IS_PED_IN_ANY_VEHICLE(player,FALSE,FALSE,FALSE)) {
+                if (!nativeExists(0xE5D157829F6B52FEull)) return;
+                subject = PED::GET_VEHICLE_PED_IS_USING(player,FALSE);
+            }
+            if (!subject.valid() || !ENTITY::DOES_ENTITY_EXIST(subject) || ENTITY::IS_ENTITY_STATIC(subject)) return;
+            held = subject;
+            target = at;
+            deadline = now + 30000;
+            ready_since = 0;
+            ENTITY::FREEZE_ENTITY_POSITION(held,TRUE);
+            log("arrival held for terrain tiles " + std::to_string(footprint.tiles));
+        }
+        STREAMING::REQUEST_COLLISION_AT_COORD(game_point(at));
+        if (!footprint.ready() || !runtime.surface_loaded(at, [](EntityRef ref, const Spawn& s) {
+            Entity tile = entity(ref);
+            return ENTITY::DOES_ENTITY_EXIST(tile) && game_api::entity_model(tile)==s.model
+                && !ENTITY::GET_ENTITY_COLLISION_DISABLED(tile) && ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY(tile);
+        }, arrival_margin)) {
+            ready_since = 0;
+            return;
+        }
+        // Confirm over multiple physics steps, without querying script pointer outputs.
+        if (!ready_since) ready_since = now;
+        if (now - ready_since >= 150) release("arrival released on terrain collision");
     }
 };
 
@@ -283,6 +405,7 @@ void script_main() {
         }
     }
     Runtime runtime;
+    Arrival arrival;
     Game game;
     Source source(folder);
     NacreLights lighting;
@@ -304,22 +427,25 @@ void script_main() {
             lighting.clear();
             log(runtime.enabled() ? "exported map enabled" : "restoring original map", true);
         }
-        if (now >= next_tick || !game.doors.empty()) {
+        if (now >= next_tick || !game.doors.empty() || runtime.has_terrain() || arrival.active()) {
             if (now >= next_tick) lighting.clear();
             const auto player = PLAYER::PLAYER_PED_ID();
             if (player.valid() && ENTITY::DOES_ENTITY_EXIST(player)) {
                 const auto at = point(ENTITY::GET_ENTITY_COORDS(player, FALSE));
-                if (now >= next_tick) runtime.tick(game, at);
+                arrival.update(runtime, player, at, now);
+                if (runtime.has_terrain() && !arrival.active()) game.update_grass(at,now);
+                if ((now >= next_tick || arrival.active()) && !(arrival.active() && arrival.ready_since))
+                    runtime.tick(game, at);
                 if (now >= next_tick && can_light && valid(at)) lighting.refresh(runtime, at);
                 if (runtime.enabled() && !game.doors.empty()) {
                     game.update_doors(at, (std::min)(float(now - previous) * .001f, .10f));
                 }
-            }
+            } else arrival.release("arrival cancelled: no player");
             if (now >= next_tick) next_tick = now + 200;
         }
         previous = now;
         lighting.draw();
-        WAIT(lighting.visible() ? 0 : (game.doors.empty() ? 200 : 20));
+        WAIT(lighting.visible() || runtime.has_terrain() ? 0 : (game.doors.empty() ? 200 : 20));
     }
 }
 

@@ -98,8 +98,7 @@ func run() -> void:
 	app.world_tools.cut_dialog()
 	var dialog: AcceptDialog = app.ui.get_child(-1)
 	var fields := []
-	for child in dialog.get_child(0).get_children():
-		if child is SpinBox: fields.append(child)
+	fields.append_array(dialog.find_children("*", "SpinBox", true, false))
 	check(fields.size() == 4 and app.world_tools.cut_preview.visible, "The opening dialog displays the opening volume")
 	fields[0].value = 1.2
 	fields[1].value = 2.2
@@ -112,8 +111,7 @@ func run() -> void:
 	app.world_tools.cut_dialog()
 	dialog = app.ui.get_child(-1)
 	fields.clear()
-	for child in dialog.get_child(0).get_children():
-		if child is SpinBox: fields.append(child)
+	fields.append_array(dialog.find_children("*", "SpinBox", true, false))
 	fields[0].value = 1.2
 	fields[1].value = 2.2
 	fields[3].value = b.y - 0.1
@@ -139,7 +137,7 @@ func run() -> void:
 	var old_cut: Dictionary = app.doc.world_edits[wall_id].cuts.back().duplicate(true)
 	app.world_tools.adjust_sill()
 	dialog = app.ui.get_child(-1)
-	var sill: SpinBox = dialog.get_child(0).get_child(1)
+	var sill: SpinBox = dialog.find_children("*", "SpinBox", true, false)[0]
 	sill.value += 0.45
 	dialog.get_ok_button().pressed.emit()
 	await finish_geometry(app, live)

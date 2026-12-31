@@ -158,7 +158,7 @@ func test_plan(catalogue: Dictionary) -> void:
 	data = MapperRuntimeExport.build(doc, catalogue, {}, {}, true)
 	plan = MapperPlotExport.build_plan(doc, data, bounds)
 	check(plan.plots == 0 and only(plan.rows, "D").size() == 3 and data.package.count("\nH ") == 2, "A disabled plot leaves the deletions as they were")
-	check(data.warnings.size() > 0 and data.warnings[0].contains("Vider la parcelle"), "A deleted building points to the plot")
+	check(data.warnings.size() > 0 and data.warnings[0].contains("Vider une parcelle"), "A deleted building points to the plot")
 	var scaled := MapperPlotExport.object_volume({"id": "x", "position": [0, 0, 0], "heading": 30.0, "scale": 2.0}, AABB(Vector3(-1, -1, -2), Vector3(2, 3, 4)))
 	check(numbers(scaled, 2, [0, 0, -2, 4, 30, 2, 4]), "A resized prop has a resized volume")
 

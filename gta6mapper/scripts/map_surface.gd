@@ -21,6 +21,10 @@ static func apply(state: GLTFState) -> void:
 		material.set_shader_parameter("terrain", atlas)
 		material.set_shader_parameter("layers", layers)
 		if atlas:
+			var source := int(json.textures[texture_index].source)
+			var uri := str(json.images[source].get("uri", ""))
+			if uri.begins_with("textures/") and uri.ends_with(".png"):
+				material.set_meta("terrain_atlas", uri.get_file().get_basename())
 			var lookup := image_at(state, json, int(extra.get("mapper_lookup", -1)))
 			if lookup != null:
 				material.set_shader_parameter("lookup_map", lookup)

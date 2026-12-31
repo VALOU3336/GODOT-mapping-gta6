@@ -13,6 +13,7 @@ static func recipe(native: String, converter: String, archive: String, title: St
 		file.close()
 	var tools: Array[String] = [native, converter, OS.get_executable_path()]
 	if OS.has_feature("editor"):
+		tools.append_array(["res://scripts/terrain.gd", "res://scripts/terrain_mesh.gd"])
 		tools.append_array(["res://scripts/bake_prop_bundle.gd", "res://scripts/prop_texture_atlas.gd", "res://scripts/prop_model_bundle.gd", "res://scripts/prop_stream_export.gd"])
 	else:
 		var pack := OS.get_executable_path().get_basename() + ".pck"

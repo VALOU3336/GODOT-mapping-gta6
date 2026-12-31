@@ -57,6 +57,9 @@ static func prepare(root: String, source: String, staging: String, name: String,
 	var has_plot := int(plan.get("plots", 0)) > 0
 	var stream_facades := not rows.is_empty() and (use_stream_facades or has_plot or OS.get_environment("GTA6_MAPPER_STREAM_FACADES") == "1")
 	var stream_props := has_props and (rows.is_empty() or stream_facades)
+	var has_terrain: bool = data.get("props", []).any(func(p): return p.has("terrain"))
+	if has_terrain and not stream_props:
+		return {"error": MapperI18n.text("Le terrain exige un export en streaming. Sépare les façades ou choisis un profil compatible.")}
 	var streaming := stream_props or stream_facades
 	var stock := staging.path_join("stream/stock")
 	var project := str(data.get("project_id", ""))
@@ -122,7 +125,8 @@ static func prepare(root: String, source: String, staging: String, name: String,
 		cleared = MapperPlotExport.apply(root, source, plan, stock, server)
 		if str(cleared.error).is_empty() and not cleared.files.is_empty():
 			var stream_files := file_count(staging.path_join("stream"))
-			if stream_files - 1 > StreamProps.MAX_STREAM_FILES or folder_bytes(staging) > StreamProps.MAX_PACKAGE_BYTES - 16 * 1024 * 1024:
+			var file_limit := StreamProps.STANDARD_FILES if data.get("terrain_resources", []).is_empty() else StreamProps.MAX_STREAM_FILES
+			if stream_files - 1 > file_limit or folder_bytes(staging) > StreamProps.MAX_PACKAGE_BYTES - 16 * 1024 * 1024:
 				MapperPlotExport.revert(cleared.undo)
 				cleared = {"error": MapperI18n.text("le paquet dépasserait la taille ou le nombre de fichiers autorisés.")}
 		if not str(cleared.error).is_empty():
@@ -196,6 +200,10 @@ static func prepare(root: String, source: String, staging: String, name: String,
 	var manifest := {"schema": 2 if streaming else 1, "gameBuild": GAME_BUILD, "files": entries}
 	if has_props and not streaming: manifest.customProps = data.props
 	if streaming: manifest.streamProfile = StreamProps.PROFILE
+	if has_terrain:
+		manifest.terrain = {"version": 3, "tileMetres": MapperTerrain.SIZE, "placement": MapperRuntimeExport.FILE,
+			"surfaceMaterials": {"default": 0, "beach": 4228}, "landing": "mapper_t3",
+			"surface": "additive", "diffuse": "embedded", "collision": "triangles-25cm", "grass": "native-fragments+wind+visual-lod", "tiles": data.terrain_resources}
 	if not optional_entries.is_empty(): manifest.optionalFiles = optional_entries
 	if DirAccess.dir_exists_absolute(stock) and not project.is_empty(): manifest.projectId = project
 	if not textures.is_empty(): manifest.textures = textures

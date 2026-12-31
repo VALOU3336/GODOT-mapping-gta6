@@ -229,7 +229,16 @@ static func build(doc: MapperDocument, catalogue: Dictionary, world_records := {
 	var error := "" if lines.size() + int(not props.is_empty()) <= MAX_ENTRIES + 1 else MapperI18n.text("Le chargeur accepte 8 192 opérations par export.")
 	if not prop_errors.is_empty(): error = "\n".join(prop_errors)
 	var warnings := PackedStringArray()
-	if structures > 0: warnings.append(MapperI18n.text("%d élément(s) de bâtiment supprimé(s) un par un : les murs partagés avec un voisin, les détails séparés et les collisions restent. Pour retirer un bâtiment entier, utilise Monde > « Vider la parcelle… ».") % structures)
+	if not doc.terrain.tiles.is_empty():
+		if not include_props or not MapperTerrain.valid(doc.terrain):
+			error = MapperI18n.text("Terrain invalide ou export sans ressources. Utilise l’export vers un dossier.")
+		else:
+			var tiles: Array = doc.terrain.tiles.keys()
+			tiles.sort()
+			for k in tiles:
+				props.append(MapperTerrain.placement(doc.terrain, k))
+			warnings.append(MapperI18n.text("Terrain expérimental · sol triangulé, herbe décorative sans collision."))
+	if structures > 0: warnings.append(MapperI18n.text("%d élément(s) de bâtiment supprimé(s) un par un : les murs partagés avec un voisin, les détails séparés et les collisions restent. Pour retirer un bâtiment entier, utilise Modifier la ville > « Vider une parcelle ».") % structures)
 	if over_budget(hide_points): warnings.append(MapperI18n.text("Beaucoup d’objets d’origine masqués dans une même zone : le jeu en masque %d à la fois avec le MapLoader et %d avec VI MP. Certains peuvent rester visibles.") % [LOADER_BUDGET, VIMP_BUDGET])
 	if unseen > 0: warnings.append(MapperI18n.text("%d objet(s) d’origine masqué(s) ou déplacé(s) dans une zone pas encore affichée : les objets identiques voisins n’ont pas été vérifiés. Cadre chaque zone, attends le détail, puis exporte.") % unseen)
 	return {"package": "\n".join(lines) + "\n", "placements": placements, "legacy": "\n".join(legacy) + ("\n" if not legacy.is_empty() else ""),

@@ -17,6 +17,8 @@ mod plot;
 mod survey;
 mod stream_registry;
 mod stream_model;
+mod terrain_collision;
+mod terrain_material;
 mod stream_mesh_integrity;
 mod stream_resource;
 mod stream_facade;
@@ -562,9 +564,10 @@ fn run(args: &[String]) -> Result<()> {
         (Some("verify-ds17-addon"), 4) => ds17_export::verify(Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3])),
         (Some("extract-prop-donor"), 6) => prop_model::extract(Path::new(&args[1]), Path::new(&args[2]), &args[3], &args[4], Path::new(&args[5])),
         (Some("pack-prop-donor" | "pack-prop-textured"), 8) => prop_model::pack(Path::new(&args[1]), Path::new(&args[2]), &args[3], &args[4], Path::new(&args[5]), Path::new(&args[6]), Path::new(&args[7]), args[0] == "pack-prop-textured"),
-        (Some("pack-stream-prop"), 5 | 8) => stream_model::pack(
+        (Some("pack-stream-prop"), 5 | 8 | 10) => stream_model::pack(
             Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]),
-            (args.len() == 8).then(|| [Path::new(&args[5]), Path::new(&args[6]), Path::new(&args[7])]),
+            (args.len() >= 8).then(|| [Path::new(&args[5]), Path::new(&args[6]), Path::new(&args[7])]),
+            (args.len() == 10).then(|| (Path::new(&args[8]), Path::new(&args[9]))),
         ),
         (Some("verify-stream-package"), 5) => stream_registry::verify(
             Path::new(&args[1]), Path::new(&args[2]), Path::new(&args[3]), Path::new(&args[4]),

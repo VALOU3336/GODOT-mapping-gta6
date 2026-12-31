@@ -190,7 +190,7 @@ func build_preparation(parent: VBoxContainer) -> void:
 		zone_size.set_item_metadata(index, size)
 	zone_size.select(1)
 	controls.add_child(zone_size)
-	prepare_button = editor.button(MapperI18n.text("Préparer cette zone"), controls, prepare_camera_zone)
+	prepare_button = editor.button(MapperI18n.text("Préparer cette zone"), controls, prepare_camera_zone, "", "", "Primary")
 	last_button = editor.button(MapperI18n.text("Dernière zone"), controls, reopen_last_zone)
 	cancel_button = editor.button(MapperI18n.text("Annuler"), controls, cancel_preparation)
 	var options: HBoxContainer = editor.row(parent)

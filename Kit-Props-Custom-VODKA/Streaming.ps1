@@ -11,7 +11,7 @@ $ModulesStreaming = [ordered]@{
     'vise_core.dll' = @('vise_core.dll', '45745D771DB08738CE2C3B02765139205C3A1AF18E705F8E17E80CB850B65C30')
     'plugins/vise-vfs.asi' = @('vise-vfs.asi', '70E479F9AB52779BFFC76D3B5CB906F4AF508123689F19CA54C4F24B47839401')
     'modules/mapper-vise-bootstrap.dll' = @('mapper-vise-bootstrap.dll', '13A2C00483D1EC1D0A73DD960119A59CE43948C1C995318E75731ACCC864FD4B')
-    'modules/MapLoader.asi' = @('MapLoader.asi', 'DC0066780809D7A9D7FF432FEE344CA8F8715A076670070D1B2069DCF34F91AC')
+    'modules/MapLoader.asi' = @('MapLoader.asi', 'CC5F27A0374375ED8FC7B449483FFFD449BC267B4F23A9E9A430274620DBB43E')
     'modules/ViceHook.dll' = @('ViceHook.dll', 'D571AABB9C8A4484B10B4F12C00E023DBA1FB975E47DBE9B6AC34BFC93E2C284')
     'profiles/1.0.2.1.json' = @('1.0.2.1.json', '4716AFF968E8541F5920D983673C901961A6A1DB96353110E928FF70D6BDFA22')
     'profiles/natives.1.0.2.1.json' = @('natives.1.0.2.1.json', '2AE5631F14F1C71BA3309EC6371226841128AF288C10C6068C3819B2E24E15FD')
@@ -41,6 +41,20 @@ function Assert-DossierStreaming([string] $Path) {
 
 # STOCK-FACADES1 : ouvertures (.zdr et .zbn). STOCK-BINDINGS2 : parcelles et occlusion (.zmap et .zdd en plus).
 # MAPPER-PROJET1 : nom du projet d’origine, lu par le Mapper quand il réexporte.
+function Limite-FichiersTerrain($Fichiers) {
+    $paths = @($Fichiers.name)
+    if (($paths -clike 'stream/addon/mapper_t3_*.zdr') -and
+        @($paths -cmatch '\.(zdr|ztyp|zmap|zbn|zdd)$').Count -gt 128) { return 256 }
+    return 128
+}
+
+function Lignes-ConfigurationStreaming([string] $Nom, $Fichiers) {
+    if ($Nom -ceq 'vise-vfs.ini' -and (Limite-FichiersTerrain $Fichiers) -eq 256) {
+        return ($ConfigurationStreaming[$Nom] -creplace '^max_files = 128$', 'max_files = 256')
+    }
+    return $ConfigurationStreaming[$Nom]
+}
+
 function Lire-EntreesStreaming($Files) {
     $entries = @{}
     $maillages = 0
@@ -74,8 +88,9 @@ function Lire-EntreesStreaming($Files) {
         $entries[$name] = $entry
         $octets += $entry.size
     }
-    if (!$entries.ContainsKey('mapping.rmp') -or ($maillages -eq 0 -and $facades -eq 0) -or $maillages -gt 125 -or
-        $registres -ne [Math]::Min(3, $maillages) -or $maillages + $registres + $facades -gt 128 -or $octets -gt 512MB -or
+    $maximum = Limite-FichiersTerrain $entries.Values
+    if (!$entries.ContainsKey('mapping.rmp') -or ($maillages -eq 0 -and $facades -eq 0) -or $maillages -gt ($maximum - 3) -or
+        $registres -ne [Math]::Min(3, $maillages) -or $maillages + $registres + $facades -gt $maximum -or $octets -gt 512MB -or
         (($facades -gt 0) -ne $entries.ContainsKey('stream/stock/facades.txt')) -or $facades -gt 96 -or
         ($entries.ContainsKey('stream/stock/projet.txt') -and $facades -eq 0) -or
         (!$parcelles -and ($facades -eq 1 -or $cartes -gt 0))) {
@@ -237,6 +252,9 @@ function Obtenir-EmpreintePortStreaming([string] $Port, $Fichiers) {
         $versions = @($VersionsPortStreaming.Values | ForEach-Object { $_.version }) -join ', '
         throw "Ce port n’est pas qualifié pour le streaming. Versions prises en charge : $versions."
     }
+    if ($profil.version -ne '0.9.1' -and (@($Fichiers.name) -clike 'stream/addon/mapper_t3_*.zdr')) {
+        throw 'Ce profil de terrain expérimental requiert VODKA 0.9.1 et le chargeur correspondant.'
+    }
     if (!$profil.facades -and 'stream/stock/facades.txt' -cin @($Fichiers.name)) {
         throw ('Les façades et les parcelles vidées en streaming exigent un profil qualifié pour ce type. VODKA {0} a été vérifié avec des props personnalisés.' -f $profil.version)
     }
@@ -297,7 +315,8 @@ function Nouveau-BacStreaming($Bundle, [string] $Jeu, [string] $Port, [string] $
         [IO.File]::Copy((Join-Path $portFolder $key), (Join-Path $pending $key))
     }
     foreach ($name in $ConfigurationStreaming.Keys) {
-        [IO.File]::WriteAllLines((Join-Path $pending $name), [string[]]$ConfigurationStreaming[$name], [Text.Encoding]::ASCII)
+        $lines = Lignes-ConfigurationStreaming $name $Bundle.entries.Values
+        [IO.File]::WriteAllLines((Join-Path $pending $name), [string[]]$lines, [Text.Encoding]::ASCII)
     }
     foreach ($name in $Bundle.entries.Keys) {
         $file = Join-Path $Bundle.folder $name
@@ -326,7 +345,21 @@ function Verifier-RuntimeStreaming($Config, [string] $Trial) {
         throw 'Parametres du bac de streaming incompatibles.'
     }
     $currentLoader = $ModulesStreaming['modules/MapLoader.asi'][1]
-    if ($Config.hashes.loader -isnot [string] -or $Config.hashes.loader -cnotin @($currentLoader, $EmpreinteChargeurStreamingPrecedent, '5F246333454134BE1C692D7051518D6BE659892A697A4C401692878E3E3E8C06')) {
+    $terrain4Loader = 'B9F77401D99A0B9BD7C62A9908D7BEA36A42B4E8DB91E217AAB58FF0760B4405'
+    if ($Config.hashes.loader -cne $currentLoader -and
+        ((Limite-FichiersTerrain $Config.streamFiles) -gt 128 -or (@($Config.streamFiles.name) -clike 'stream/addon/mapper_t3_g*.zdr'))) {
+        throw 'Ce paquet étendu nécessite le chargeur de terrain 5.'
+    }
+    $terrain3Loader = 'A832DD38D81657BAD32A92A75E7CFBA967071E622FAB15E2D515BF91EADD76E0'
+    if ($Config.hashes.loader -cnotin @($currentLoader, $terrain4Loader) -and
+        ((@($Config.streamFiles.name) -clike 'stream/addon/mapper_t3_r*.zdr') -or
+         (@($Config.streamFiles.name) -ccontains 'stream/addon/mapper_wind_grass_04.zdr'))) {
+        throw 'Ce chargeur ne prend pas en charge les matériaux de terrain 4.'
+    }
+    if ($Config.hashes.loader -cnotin @($currentLoader, $terrain4Loader, $terrain3Loader) -and (@($Config.streamFiles.name) -clike 'stream/addon/mapper_t3_*.zdr')) {
+        throw 'Le chargeur de ce bac ne prend pas en charge les arrivées sur terrain.'
+    }
+    if ($Config.hashes.loader -isnot [string] -or $Config.hashes.loader -cnotin @($currentLoader, $terrain4Loader, $terrain3Loader, 'DC0066780809D7A9D7FF432FEE344CA8F8715A076670070D1B2069DCF34F91AC', $EmpreinteChargeurStreamingPrecedent, '5F246333454134BE1C692D7051518D6BE659892A697A4C401692878E3E3E8C06')) {
         throw 'Empreinte du chargeur de streaming inconnue.'
     }
     $exe = Join-Path $Trial 'vodka.exe'
@@ -349,7 +382,7 @@ function Verifier-RuntimeStreaming($Config, [string] $Trial) {
     }
     foreach ($name in $ConfigurationStreaming.Keys) {
         $file = Get-Item -LiteralPath (Join-Path $Trial $name)
-        $lines = $ConfigurationStreaming[$name] -join [Environment]::NewLine
+        $lines = (Lignes-ConfigurationStreaming $name $Config.streamFiles) -join [Environment]::NewLine
         if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
             $file.Length -ne ($lines.Length + [Environment]::NewLine.Length) -or
             [IO.File]::ReadAllText($file.FullName) -cne ($lines + [Environment]::NewLine)) {

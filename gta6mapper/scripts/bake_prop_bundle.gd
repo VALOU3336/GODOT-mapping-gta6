@@ -8,6 +8,7 @@ var error := ""
 var atlas: Image
 var models := []
 var collision_groups := []
+var terrain_bake := false
 var grid_used := false
 var preserved_small_meshes := false
 var local_materials := false
@@ -33,6 +34,58 @@ func run() -> void:
 	local_materials = plan.get("local_texture", false) and plan.props.size() == 1
 	pack_textures = local_materials and plan.get("pack_textures", false)
 	for item in plan.props:
+		if item.get("wind_grass", false):
+			var tuft := []
+			tuft.resize(Mesh.ARRAY_MAX)
+			tuft[Mesh.ARRAY_VERTEX] = PackedVector3Array()
+			tuft[Mesh.ARRAY_NORMAL] = PackedVector3Array()
+			tuft[Mesh.ARRAY_TEX_UV] = PackedVector2Array()
+			tuft[Mesh.ARRAY_COLOR] = PackedColorArray()
+			tuft[Mesh.ARRAY_INDEX] = PackedInt32Array()
+			var levels := MapperTerrainMesh.vegetate(tuft, {"origin":[0,0]}, true)
+			atlas = Image.create(64, 64, false, Image.FORMAT_RGB8)
+			for y in 64:
+				var leaf := Color("20321a").lerp(Color("b4c66b"), smoothstep(2, 60, y))
+				for x in 64: atlas.set_pixel(x, y, leaf*(0.32+x/80.0))
+			models.append({"mesh": tuft, "levels": levels, "fallback": []})
+			# Streamed props require a bound even when collision is disabled.
+			var bounds := AABB()
+			for p: Vector3 in tuft[Mesh.ARRAY_VERTEX]: bounds = bounds.expand(p)
+			collision_groups.append([bounds])
+			continue
+		if item.has("terrain"):
+			terrain_bake = true
+			var t: Dictionary = item.terrain
+			var surface := MapperTerrainMesh.arrays(t)
+			var slot := 1 if item.get("beach", false) else 2 if item.get("rock", false) else 0 if item.get("meadow", false) else -1
+			atlas = MapperTerrainMesh.layer_image(t.layers[slot], slot) if slot >= 0 else MapperTerrainMesh.bake(t, surface[Mesh.ARRAY_COLOR])
+			if atlas == null:
+				error = "Texture locale de terrain absente ou corrompue."
+				break
+			var details := []
+			if slot >= 0:
+				# Reference effects repeat internally. Use shared world coordinates
+				# across tile edges and avoid sampling the origin on every tile.
+				atlas.resize(512, 512, Image.INTERPOLATE_LANCZOS)
+				if slot == 1 or slot == 0:
+					# The native layered effects brighten their four colour inputs.
+					# Match their exposure to the mixed shore without altering the source atlas.
+					var tint := Color(0.82, 0.80, 0.79) if slot == 1 else Color(0.86, 0.92, 0.94)
+					for y in atlas.get_height():
+						for x in atlas.get_width():
+							atlas.set_pixel(x, y, atlas.get_pixel(x, y) * tint)
+				var uv: PackedVector2Array = surface[Mesh.ARRAY_TEX_UV]
+				var scale := 64.0 if slot == 1 else 16.0
+				var period := int(scale) * MapperTerrain.SIZE
+				var phase := Vector2(posmod(int(t.origin[0]), period), posmod(int(t.origin[1]), period)) / MapperTerrain.SIZE
+				for i in uv.size(): uv[i] = (uv[i] + phase + Vector2(0.37, 0.61)) / scale
+				surface[Mesh.ARRAY_TEX_UV] = uv
+				details = MapperTerrainMesh.vegetate(surface, t) if slot == 0 else [surface[Mesh.ARRAY_INDEX]]
+			else:
+				details = MapperTerrainMesh.vegetate(surface, t)
+				MapperTerrainMesh.export_uv(surface)
+			models.append({"mesh": surface, "levels": details, "fallback": []})
+			continue
 		var doc := GLTFDocument.new()
 		var state := GLTFState.new()
 		if doc.append_from_file(item.path, state) != OK:
@@ -121,7 +174,10 @@ func run() -> void:
 		error = MapperI18n.text("Impossible d’écrire la texture diffuse.")
 	var requested := 0
 	var lines := PackedStringArray()
-	if error.is_empty():
+	if error.is_empty() and terrain_bake:
+		requested = 1
+		lines.append(MapperTerrainMesh.collision_materials(models[0].mesh))
+	elif error.is_empty():
 		for group in collision_groups: requested += group.size()
 		var slots := int(plan.get("collision_slots", 12))
 		if collision_groups.size() > slots:
@@ -649,7 +705,7 @@ func write_lod(path: String, level: int, reduction: int, small_lod: int, vertex_
 	var indices := PackedInt32Array()
 	for model in models:
 		var levels: Array = model.levels
-		var offset := level + reduction
+		var offset := level if terrain_bake else level + reduction
 		if levels[0].size() <= 384:
 			if level == 0 and small_lod >= 0: offset = small_lod
 			if level == 1 and small_lod == 0: offset += 1

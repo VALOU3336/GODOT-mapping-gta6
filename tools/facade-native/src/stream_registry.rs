@@ -17,8 +17,8 @@ const VIRTUAL: u64 = 0x5000_0000;
 const BLOCK_MASK: u64 = 0xfff;
 const OFFSET_SHIFT: u32 = 20;
 const HEADER: usize = 16;
-const MAX_MODELS: usize = 125;
-const MAX_STREAM_FILES: usize = 128;
+const MAX_STREAM_FILES: usize = 256;
+const MAX_MODELS: usize = MAX_STREAM_FILES - PROFILES.len();
 // Keep in sync with MapRuntimePackage.h.
 const MAX_PLACEMENTS: usize = 8192;
 const MAX_PLACEMENT_LINE: usize = 512;
@@ -454,6 +454,9 @@ fn build_registries(levels: &Path, exe: &Path, assets: &[Asset]) -> Result<Vec<R
         }
     }
 
+    if pending.next().is_some() {
+        return Err("Capacité des registres de modèles dépassée.".into());
+    }
     let keys = GtaViKeys::for_install_with(None, Some(exe))?
         .ok_or("Version des archives non prise en charge")?;
     let mut original = fs::File::open(levels)?;
@@ -592,10 +595,19 @@ pub(super) fn verify(levels: &Path, exe: &Path, stream: &Path, mapping: &Path) -
         .map(|asset| (asset.name.as_str(), name_hash64(asset.name.as_bytes())))
         .collect::<BTreeMap<_, _>>();
     verify_placements(mapping, &models)?;
+    use super::terrain_material::{Effect, Material};
+    let mut materials = BTreeMap::new();
     for asset in &assets {
+        let effect = Effect::for_name(&asset.name);
+        if let Some(effect) = effect {
+            if let std::collections::btree_map::Entry::Vacant(slot) = materials.entry(effect) {
+                slot.insert(Material::from_game(levels, exe, effect)?);
+            }
+        }
         verify_drawable(
             &stream.join("addon").join(format!("{}.zdr", asset.name)),
             &asset.name,
+            effect.and_then(|e| materials.get(&e)),
         )?;
     }
     if has_stock {
@@ -605,7 +617,7 @@ pub(super) fn verify(levels: &Path, exe: &Path, stream: &Path, mapping: &Path) -
         }
         let stock_count = super::stream_facade::verify(levels, exe, &stock)?;
         if assets.len() + ready.len() + stock_count > MAX_STREAM_FILES {
-            return Err("Le paquet mixte dépasse 128 ressources streamées.".into());
+            return Err("Le paquet mixte dépasse 256 ressources streamées.".into());
         }
     }
     println!(
@@ -716,7 +728,11 @@ mod tests {
     }
 }
 
-fn verify_drawable(path: &Path, name: &str) -> Result<()> {
+fn verify_drawable(
+    path: &Path,
+    name: &str,
+    reference: Option<&super::terrain_material::Material>,
+) -> Result<()> {
     use or_io::gta6::headerless::{read_drawable, read_drawable_head, ChildBound};
 
     let bytes = fs::read(path)?;
@@ -733,13 +749,20 @@ fn verify_drawable(path: &Path, name: &str) -> Result<()> {
                 .iter()
                 .all(|child| matches!(child.bound, Some(Ok(ChildBound::Box { .. }))))
     });
+    let collision = (collision && !name.starts_with("mapper_t3_"))
+        || super::terrain_collision::verify(virtual_section, &draw).is_ok();
     let albedo = header.textures.len() == 1
         && header.textures[0]
             .as_ref()
             .is_ok_and(|texture| texture.key == key && texture.texture.texture.is_ok());
+    let material = if super::terrain_material::Effect::for_name(name).is_some() {
+        reference.is_some_and(|b| draw.shaders.first() == Some(&b.painted(key)))
+    } else {
+        draw.shaders.first().and_then(|s| s.texture_keys.first()) == Some(&Some(key))
+    };
     if draw.name != format!("{name}.#dr")
         || draw.shaders.len() != 1
-        || draw.shaders[0].texture_keys.first() != Some(&Some(key))
+        || !material
         || draw.levels[..3].iter().any(Option::is_none)
         || !collision
         || !albedo

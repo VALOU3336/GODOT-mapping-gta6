@@ -30,17 +30,41 @@ func load_from(path: String) -> int:
 			total_models += 1
 		groups.append({"title": str(g.get("t", "")), "models": items})
 		group_index += 1
+	if path == "res://data/catalogue_full.json":
+		add_coastal_models()
 	if FileAccess.file_exists("user://favourites.json"):
 		var f = JSON.parse_string(FileAccess.get_file_as_string("user://favourites.json"))
 		if f is Array: favourites = f
 	return total_models
 
-func search(q: String, group_id := -1, mode := 0, cached := {}) -> Array:
+# Xbox 1.0.2.1 stock archetypes. Preserve unsigned 64-bit keys as strings.
+func add_coastal_models() -> void:
+	var group := {"title": MapperI18n.text("Végétation du littoral"), "models": []}
+	for row in [
+		["veg_tree_palm_coconut_med_02", "0xb25dac2ac6da64db", "12852618211310068955"],
+		["veg_tree_palm_coconut_bend_lrg_01", "0x858cfeadc1543f95", "9623346526010228629"],
+		["veg_tree_palm_coconut_sml_01", "0x66dc7661e9597950", "7411929249643854160"],
+		["veg_tree_palm_coconut_med_03", "0x70c3823f0fa5ff75", "8125481360063594357"],
+		["veg_bush_palm_sago_sml_01", "0xe2bebbc22707c21c", "16338702940699607580"],
+		["veg_grass_sea_oat_sml_01_pm", "0x2551b0823943ae1e", "2689124525869870622"],
+		["veg_grass_thin_sml_01", "0x0d9c333ea380c514", "980715162984039700"],
+	]:
+		if by_name.has(row[0]): continue
+		var entry := {"name": row[0], "key": row[1], "dec": row[2], "group": group.title,
+			"group_id": groups.size(), "type": "object", "label": pretty_label(row[0]), "verified": false}
+		group.models.append(entry)
+		by_name[row[0]] = entry
+		total_models += 1
+	if not group.models.is_empty(): groups.append(group)
+
+func search(q: String, group_id := -1, mode := 0, cached := {}, family := {}) -> Array:
 	var words = q.strip_edges().to_lower().replace("é", "e").replace("è", "e").split(" ", false)
 	for i in words.size():
 		if ALIASES.has(words[i]): words[i] = ALIASES[words[i]]
 	var out = []
-	for g in groups:
+	for index in groups.size():
+		if not family.is_empty() and not family.has(index): continue
+		var g: Dictionary = groups[index]
 		for m in g.models:
 			if group_id >= 0 and int(m.group_id) != group_id: continue
 			if mode == 1 and not cached.has(m.name): continue

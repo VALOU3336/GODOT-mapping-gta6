@@ -1,7 +1,7 @@
 class_name MapperPlotTools
 extends RefCounted
 
-# Monde > Vider la parcelle : frame, edit, list and analyse the plots of the project.
+# Modifier la ville > Vider une parcelle : frame, edit, list and analyse the plots of the project.
 const ACTIVE := Color("#ff8a5c")
 const CHOSEN := Color("#ffcd68")
 const DISABLED := Color("#8d9299")
@@ -200,7 +200,7 @@ func edit_dialog(source: Dictionary, is_new := false) -> AcceptDialog:
 			app.status(MapperI18n.text("Dimensions de parcelle invalides."))
 			return
 		commit(plot)
-		app.status(MapperI18n.text("Parcelle enregistrée · Monde > « Vider la parcelle… » pour l’analyser · Ctrl+Z pour annuler"))
+		app.status(MapperI18n.text("Parcelle enregistrée · « Vider une parcelle » pour l’analyser · Ctrl+Z pour annuler"))
 	)
 	dialog.popup_centered(Vector2i(480, 400))
 	return dialog

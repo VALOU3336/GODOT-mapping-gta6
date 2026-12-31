@@ -393,7 +393,7 @@ static func warning_text(code: String) -> String:
 		"collision_stuck": return MapperI18n.text("Collisions invisibles impossibles à retirer dans la parcelle, avec leur nombre :")
 		"ground_lost": return MapperI18n.text("Le sol du jeu a disparu par endroits, pose un sol à toi. Surface :")
 		"kept_cut": return MapperI18n.text("Objet à garder, mais déjà découpé par une autre ressource du serveur, avec le nombre de faces :")
-		"building_deleted": return MapperI18n.text("Bâtiment supprimé seul, ses collisions restent. Utilise Monde > « Vider la parcelle… » :")
+		"building_deleted": return MapperI18n.text("Bâtiment supprimé seul, ses collisions restent. Utilise Modifier la ville > « Vider une parcelle » :")
 		"not_found": return MapperI18n.text("Objet d’origine introuvable dans les fichiers du jeu :")
 		"too_many_files": return MapperI18n.text("Trop de fichiers du jeu à modifier :")
 	return code + " :"
@@ -419,7 +419,7 @@ static func server_files(folder: String, project: String) -> Dictionary:
 	var previous := PackedStringArray()
 	if folder.is_empty(): return {"providers": providers, "previous": previous, "problem": ""}
 	if not DirAccess.dir_exists_absolute(folder): return {"providers": providers, "previous": previous,
-		"problem": MapperI18n.text("Dossier des ressources du serveur introuvable : %s. Les fichiers déjà modifiés par tes autres ressources n’ont pas été repris. Corrige-le dans Outils > Paramètres.") % folder}
+		"problem": MapperI18n.text("Dossier des ressources du serveur introuvable : %s. Les fichiers déjà modifiés par tes autres ressources n’ont pas été repris. Corrige-le dans les Paramètres.") % folder}
 	var pending := [[folder.replace("\\", "/").simplify_path(), 0]]
 	var visited := 0
 	while not pending.is_empty() and visited < MAX_SERVER_FOLDERS:
@@ -449,7 +449,7 @@ static func server_files(folder: String, project: String) -> Dictionary:
 			if not child.begins_with(".") and child != "node_modules" and not directory.is_link(child): pending.append([path.path_join(child), next[1] + 1])
 	providers.sort_custom(func(a, b): return a.path < b.path)
 	return {"providers": providers, "previous": previous, "problem": "" if pending.is_empty()
-		else MapperI18n.text("Le dossier des ressources du serveur contient plus de %d dossiers : la suite n’a pas été lue. Indique un dossier plus précis dans Outils > Paramètres.") % MAX_SERVER_FOLDERS}
+		else MapperI18n.text("Le dossier des ressources du serveur contient plus de %d dossiers : la suite n’a pas été lue. Indique un dossier plus précis dans les Paramètres.") % MAX_SERVER_FOLDERS}
 
 static func write_marker(stock: String, project: String) -> Error:
 	return MapperDocument.write_atomic(stock.path_join(MARKER), MARKER_HEADER + project + "\n")

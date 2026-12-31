@@ -9,6 +9,7 @@ var selection: Array = []
 var world_edits: Dictionary = {}
 var world_layers: Dictionary = {}
 var plots: Array = []
+var terrain := MapperTerrain.empty()
 var undo_stack: Array = []
 var redo_stack: Array = []
 var seq := 1
@@ -28,7 +29,7 @@ static func valid_project_id(value: Variant) -> bool:
 	return true
 
 func snapshot() -> String:
-	return JSON.stringify({"objects": objects, "selection": selection, "seq": seq, "world_edits": world_edits, "world_layers": world_layers, "plots": plots, "project_id": project_id})
+	return JSON.stringify({"objects": objects, "selection": selection, "seq": seq, "world_edits": world_edits, "world_layers": world_layers, "plots": plots, "terrain": terrain, "project_id": project_id})
 
 func checkpoint() -> void:
 	undo_stack.append(snapshot())
@@ -44,6 +45,7 @@ func restore(s: String) -> void:
 	world_edits = j.get("world_edits", {})
 	world_layers = j.get("world_layers", {})
 	plots = j.get("plots", [])
+	terrain = j.get("terrain", MapperTerrain.empty())
 	project_id = j.get("project_id", project_id)
 	dirty = true
 
@@ -138,6 +140,10 @@ func load_text(text: String, catalogue: Dictionary) -> bool:
 			error = MapperI18n.text("Calque du monde invalide")
 			return false
 	var areas = j.get("plots", []) if j is Dictionary else []
+	var relief = j.get("terrain", MapperTerrain.empty()) if j is Dictionary else MapperTerrain.empty()
+	if not MapperTerrain.valid(relief):
+		error = MapperI18n.text("Données de terrain invalides")
+		return false
 	if not MapperPlot.valid_list(areas):
 		error = MapperI18n.text("Parcelles à vider invalides")
 		return false
@@ -209,6 +215,7 @@ func load_text(text: String, catalogue: Dictionary) -> bool:
 	world_edits = edits
 	world_layers = layers
 	plots = areas
+	terrain = relief
 	for plot in plots:
 		for item in plot.keep: item.model = item.model.to_lower()
 	# A project saved before it had an identifier gets one from its content: the same each time it is opened.
@@ -220,7 +227,7 @@ func load_text(text: String, catalogue: Dictionary) -> bool:
 	return true
 
 func project_json(camera := {}) -> String:
-	return JSON.stringify({"app": "gta6-mapper", "version": 3, "project_id": project_id, "objects": objects, "camera": camera, "world_edits": world_edits, "world_layers": world_layers, "plots": plots}, "\t")
+	return JSON.stringify({"app": "gta6-mapper", "version": 3, "project_id": project_id, "objects": objects, "camera": camera, "world_edits": world_edits, "world_layers": world_layers, "plots": plots, "terrain": terrain}, "\t")
 
 static func object_basis(item: Dictionary) -> Basis:
 	var heading := Basis(Vector3.UP, deg_to_rad(float(item.rot)))

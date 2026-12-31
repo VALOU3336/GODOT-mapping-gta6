@@ -34,6 +34,10 @@ static func frame_model(camera: Camera3D, model: Node3D, bounds: AABB) -> void:
 static func save_thumbnail(picture: Image, file: String) -> Error:
 	if picture == null or picture.is_empty(): return ERR_INVALID_DATA
 	if picture.get_size() != THUMBNAIL_SIZE:
+		# The preview is wider than a thumbnail: keep its centre instead of squeezing the model.
+		var width := roundi(picture.get_height() * float(THUMBNAIL_SIZE.x) / THUMBNAIL_SIZE.y)
+		if picture.get_width() > width:
+			picture = picture.get_region(Rect2i((picture.get_width() - width) / 2, 0, width, picture.get_height()))
 		picture.resize(THUMBNAIL_SIZE.x, THUMBNAIL_SIZE.y, Image.INTERPOLATE_LANCZOS)
 	var temp := file + "." + str(OS.get_process_id()) + ".tmp"
 	var error := picture.save_png(temp)

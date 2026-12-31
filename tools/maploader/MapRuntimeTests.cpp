@@ -72,6 +72,14 @@ ParseResult package(std::string_view rows) {
 
 int main(int argc, char** argv) {
     check(name64("veg_pot_areca_palm_sml_01") == 0xC890E499D14C8A0Full, "game-confirmed 64-bit palm key");
+    check(name64("veg_bush_elephant_grass_med_01") == 88719306225203527ull, "coastal tall grass key");
+    check(name64("veg_bush_reeds_med_02") == 408590065333297371ull, "coastal reeds key");
+    {
+        Spawn palm{9623346526010228629ull, {}, 0, 0, "veg_tree_palm_coconut_bend_lrg_01", {}};
+        check(exact_palm(palm), "native coconut keeps authored pivot");
+        palm.model++;
+        check(!exact_palm(palm), "palm name alone cannot change an unrelated object");
+    }
     check(name64("Prop_Barrier_Windsock_01a") == 0x62709451E88B87D0ull, "catalogue name64 with case normalization");
     auto loaded = package(hide + add);
     check(loaded.error.empty() && loaded.entries.size() == 2 && loaded.entries[0].mask.has_value(), "read a combined atomic package");
@@ -281,6 +289,51 @@ int main(int argc, char** argv) {
         check(game.events == std::vector<std::string>{"create"} && game.owned.size() == spawn_budget
             && std::any_of(game.reports.begin(), game.reports.end(), [](const auto& event) { return event.starts_with("distant prop released far"); }),
             "a prop released asynchronously is available immediately on return");
+    }
+    {
+        FakeGame game;
+        Runtime runtime;
+        std::string name = "mapper_t3_" + std::string(25,'a');
+        Spawn tile{name64(name), {0,0,0}, 0, 0, name, PropSettings{true,false,145,true}};
+        auto adjacent = tile;
+        adjacent.at.x = 4;
+        auto prop = tile;
+        prop.name = "mapper_prop";
+        prop.at = {3.8f,3.8f,1};
+        const Point p = prop.at;
+        runtime.replace({{"chair",{},prop},{"left",{},tile},{"right",{},adjacent}});
+        check(runtime.footprint(p).tiles==2 && !runtime.footprint(p).ready(),"terrain seam pending");
+        game.scene=false;
+        runtime.tick(game,p);
+        check(game.owned.empty(),"arrival waits on scene");
+        game.scene=true;
+        runtime.tick(game,p);
+        auto live = [&](EntityRef ref, const Spawn& s){return game.exists(ref) && s.model == tile.model;};
+        check(runtime.footprint(p).created==1 && !runtime.surface_loaded(p, live),"terrain before ordinary prop");
+        runtime.tick(game,p);
+        check(runtime.surface_loaded(p,live) && game.owned.size()==2,"both neighbours placed");
+        check(!runtime.surface_loaded(p,[](EntityRef,const Spawn&){return false;}),"not released on missing collision");
+        runtime.toggle();
+        check(!runtime.footprint(p).tiles && !runtime.surface_loaded(p,live),"disable cancels terrain");
+    }
+    {
+        Runtime runtime;
+        FakeGame game;
+        const std::string name = "mapper_t3_g" + std::string(24,'b');
+        Spawn centre{name64(name), {0,0,-7}, 0, 0, name, PropSettings{true,false,145,true}};
+        auto edge = centre;
+        edge.at.x = 8;
+        auto grass = centre;
+        grass.name = "mapper_wind_grass_04";
+        grass.at = {2,2,3};
+        const Point p = grass.at;
+        runtime.replace({{"grass",{},grass},{"edge",{},edge},{"centre",{},centre}});
+        runtime.tick(game,p);
+        check(runtime.footprint(p).ready() && !runtime.footprint(p,arrival_margin).ready(),"arrival ring waits beyond centre");
+        runtime.tick(game,p);
+        check(runtime.footprint(p,arrival_margin).ready() && !runtime.surface_loaded(p,
+            [](EntityRef,const Spawn& s){return s.at.x==0;},arrival_margin),"arrival checks every terrain collision");
+        check(!runtime.footprint({-6,1,3}).tiles,"nearby island alone does not freeze swimming");
     }
     if (argc == 2) {
         std::ifstream file(argv[1], std::ios::binary);

@@ -4,6 +4,8 @@ extends RefCounted
 const EDIT = preload("res://scripts/world_edit.gd")
 var app
 var panel: VBoxContainer
+var actions: VBoxContainer
+var title: Label
 var props_panel: VBoxContainer
 var inspector: Label
 var controls := {}
@@ -26,34 +28,41 @@ func build(right: VBoxContainer, normal: VBoxContainer) -> void:
 	var scroll := ScrollContainer.new()
 	scroll.name = "WorldInspector"
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	right.add_child(scroll)
 	panel = VBoxContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(panel)
 	scroll.hide()
-	app.label(MapperI18n.text("Éléments d’origine"), panel)
-	inspector = app.label("", panel, true)
-	inspector.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	controls.transform = app.button(MapperI18n.text("Transformer…"), panel, transform_dialog, MapperI18n.text("Déplacement, cap et échelle"))
-	controls.duplicate = app.button(MapperI18n.text("Dupliquer"), panel, duplicate_selected, MapperI18n.text("Ctrl+D · ajoute une copie indépendante au projet"))
-	controls.replace = app.button(MapperI18n.text("Remplacer par le modèle du catalogue"), panel, replace_selected)
-	controls.delete = app.button(MapperI18n.text("Supprimer"), panel, remove_selected, MapperI18n.text("Suppr · Ctrl+Z pour annuler"))
-	controls.hide = app.button(MapperI18n.text("Masquer ou réafficher"), panel, toggle_hidden)
-	controls.restore = app.button(MapperI18n.text("Restaurer l’original"), panel, restore_selected)
-	controls.cut = app.button(MapperI18n.text("Ouvrir la façade ici…"), panel, cut_dialog, MapperI18n.text("Découpe locale du maillage dans le mappeur"))
-	controls.sill = app.button(MapperI18n.text("Régler le seuil de la dernière ouverture…"), panel, adjust_sill)
-	controls.place = app.button(MapperI18n.text("Placer le modèle dans l’ouverture"), panel, place_in_opening)
-	app.button(MapperI18n.text("Modifications du monde…"), panel, records_dialog)
-	app.button(MapperI18n.text("Calques du monde…"), panel, layer_dialog)
-	var compare := CheckButton.new()
-	compare.text = MapperI18n.text("Voir la carte originale")
-	compare.toggled.connect(set_compare)
-	panel.add_child(compare)
-	controls.compare = compare
+	panel.add_theme_constant_override("separation", 10)
+	var ui: MapperShell = app.shell
+	title = ui.section(panel, "")
+	title.theme_type_variation = "Title"
+	title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	inspector = ui.wrapped(panel, "")
+	actions = VBoxContainer.new()
+	panel.add_child(actions)
+	controls.transform = action_button(actions, "Transformer…", "move", transform_dialog, "Déplacement, cap et échelle")
+	controls.duplicate = action_button(actions, "Dupliquer", "copy", duplicate_selected, "Ctrl+D · ajoute une copie indépendante au projet")
+	controls.replace = action_button(actions, "Remplacer…", "swap", func(): app.shell.pick_model("Remplacer", replace_selected), "Choisis le nouveau modèle dans le catalogue")
+	controls.hide = action_button(actions, "Masquer ou réafficher", "eye_off", toggle_hidden)
+	controls.restore = action_button(actions, "Restaurer l’original", "restore", restore_selected)
+	controls.delete = action_button(actions, "Supprimer", "trash", remove_selected, "Suppr · Ctrl+Z pour annuler")
+	controls.cut = action_button(panel, "Ouvrir la façade ici…", "cut", cut_dialog, "Découpe locale du maillage dans le mappeur")
+	controls.cut.theme_type_variation = "Primary"
+	controls.sill = action_button(panel, "Régler le seuil de la dernière ouverture…", "ruler", adjust_sill)
+	controls.place = action_button(panel, "Placer une porte ou un encadrement…", "pin", func(): app.shell.pick_model("Placer ici", place_in_opening))
 	var collision := CheckButton.new()
 	collision.text = MapperI18n.text("Collisions de la sélection")
 	collision.toggled.connect(func(value): collisions = value; needs_highlight = true)
 	panel.add_child(collision)
+
+func action_button(parent: Node, caption: String, icon: String, callback: Callable, tip := "") -> Button:
+	var b: Button = app.button(MapperI18n.text(caption), parent, callback, MapperI18n.text(tip) if not tip.is_empty() else "", icon)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.clip_text = true
+	b.custom_minimum_size.y = 34
+	return b
 
 func attach() -> void:
 	highlight = Node3D.new()
@@ -76,15 +85,21 @@ func action(index: int) -> void:
 		5: set_compare(not original)
 		6: block_dialog()
 		7: app.plot_tools.open()
+		8: set_mode(3)
 
 func set_mode(value: int) -> void:
-	if value != 0 and (app.live_world == null or not app.live_world.enabled):
+	if value in [1, 2] and (app.live_world == null or not app.live_world.enabled):
 		app.status(MapperI18n.text("Activez le détail automatique pour sélectionner les éléments d’origine."))
+		app.shell.sync_mode()
 		return
 	mode = value
 	app.plot_tools.cancel()
 	props_panel.visible = mode == 0
-	panel.get_parent().visible = mode != 0
+	panel.get_parent().visible = mode in [1, 2]
+	app.terrain_tools.set_active(mode == 3)
+	if mode == 3:
+		reset_selection()
+		if original: set_compare(false)
 	if mode != 0:
 		app.placing = false
 		app.measure_mode = false
@@ -94,9 +109,10 @@ func set_mode(value: int) -> void:
 	else:
 		if original: set_compare(false)
 		app.refresh_selection()
-		app.view_label.text = MapperI18n.text("Perspective · coordonnées du jeu en mètres")
-	if mode == 1: app.view_label.text = MapperI18n.text("Sélection du monde · Ctrl+clic pour ajouter")
-	if mode == 2: app.view_label.text = MapperI18n.text("Édition géométrique · cliquez une façade")
+		app.view_label.text = "Perspective"
+	if mode == 1: app.view_label.text = MapperI18n.text("Sélection du monde")
+	if mode == 2: app.view_label.text = MapperI18n.text("Édition géométrique")
+	if mode == 3: app.view_label.text = MapperI18n.text("Terrain")
 	app.canvas.grab_focus()
 	refresh()
 
@@ -118,6 +134,7 @@ func click(mouse: Vector2, toggle: bool) -> void:
 	refresh()
 
 func sync() -> void:
+	app.terrain_tools.sync()
 	if app.plot_tools != null: app.plot_tools.refresh()
 	if app.live_world == null: return
 	app.live_world.set_edits(app.doc.world_edits, app.doc.world_layers, original, app.doc.enabled_plots())
@@ -137,7 +154,6 @@ func reset_selection() -> void:
 func set_compare(value: bool) -> void:
 	original = value
 	app.objects_root.visible = not value
-	controls.compare.set_pressed_no_signal(value)
 	cut_hit.clear()
 	sync()
 	app.status(MapperI18n.text("Carte originale affichée") if original else MapperI18n.text("Modifications du projet affichées"))
@@ -149,12 +165,16 @@ func refresh() -> void:
 	if count == 1:
 		var pose := EDIT.effective_transform(edit)
 		var coordinates: Array = app.v2g(pose.origin)
-		inspector.text = MapperI18n.text("%s\n%s\nX %.2f   Y %.2f   Z %.2f\nCap ajouté %.1f° · échelle %s\n%s") % [
-			edit.label, edit.layer, coordinates[0], coordinates[1], coordinates[2], edit.yaw,
+		title.text = str(edit.label)
+		title.tooltip_text = title.text
+		inspector.text = MapperI18n.text("%s\nX %.2f   Y %.2f   Z %.2f\nCap ajouté %.1f° · échelle %s\n%s") % [
+			edit.layer, coordinates[0], coordinates[1], coordinates[2], edit.yaw,
 			" × ".join(PackedStringArray(edit.scale.map(func(v): return "%.2f" % float(v)))), description(edit)]
 	else:
-		inspector.text = MapperI18n.text("%d éléments sélectionnés") % count if count > 0 else MapperI18n.text("Cliquez un élément détaillé. Les secteurs lointains se chargent en aperçu.")
+		title.text = MapperI18n.text("%d éléments sélectionnés") % count
+		inspector.text = ""
 	var paused := original or count == 0
+	actions.visible = count > 0
 	for key in ["transform", "duplicate", "replace", "delete", "hide", "restore"]:
 		controls[key].disabled = paused
 	controls.cut.visible = mode == 2
@@ -165,6 +185,7 @@ func refresh() -> void:
 	controls.place.visible = mode == 2
 	controls.place.disabled = paused or count != 1 or edit.get("cuts", []).is_empty()
 	needs_highlight = true
+	app.shell.sync()
 
 func tick(dt: float) -> void:
 	elapsed += dt

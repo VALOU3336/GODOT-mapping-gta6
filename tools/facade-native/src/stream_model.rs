@@ -23,6 +23,7 @@ pub(super) fn pack(
     image: &Path,
     output: &Path,
     sources: Option<[&Path; 3]>,
+    terrain_files: Option<(&Path, &Path)>,
 ) -> Result<()> {
     let name = output
         .file_stem()
@@ -47,12 +48,41 @@ pub(super) fn pack(
     if let Some(sources) = sources {
         stream_mesh_integrity::check(&old, sources)?;
     }
-    prop_trial::apply_stream_collision_rows(&mut sections, collision)?;
+    let ids = if name.starts_with("mapper_t3_") {
+        if fs::metadata(collision)?.len() > 1024 {
+            return Err("Collision de terrain trop longue".into());
+        }
+        super::terrain_collision::materials(&fs::read(collision)?)?
+    } else {
+        Vec::new()
+    };
+    let terrain = !ids.is_empty()
+        || (fs::metadata(collision)?.len() == super::terrain_collision::MARKER.len() as u64
+            && fs::read(collision)? == super::terrain_collision::MARKER);
+    if terrain {
+        if sources.is_none() {
+            return Err("Les trois sources de terrain sont requises".into());
+        }
+    } else {
+        prop_trial::apply_stream_collision_rows(&mut sections, collision)?;
+    }
     let albedo = format!("{name}_albedo");
     let key = name_hash64(albedo.as_bytes());
     let hash = name_hash32(albedo.as_bytes());
     let (width, height, samples) = chain(load_png(image)?)?;
     let texture = ModelTexture::tiled(&albedo, width as u16, height as u16, 29, &samples)?;
+    let effect = super::terrain_material::Effect::for_name(name);
+    if terrain_files.is_some() != effect.is_some() {
+        return Err("Dépendances du shader incorrectes".into());
+    }
+    let mut expected = old.shaders.clone();
+    if let (Some((levels, exe)), Some(effect)) = (terrain_files, effect) {
+        expected[0] = super::terrain_material::Material::from_game(levels, exe, effect)?.bind(
+            &mut sections,
+            key,
+            hash,
+        )?;
+    }
     embed_texture(&mut sections, false, key, hash, &texture)?;
     let virtual_section = &mut sections.virtual_section;
     let group = pointer(virtual_section, 0x10)?;
@@ -63,19 +93,26 @@ pub(super) fn pack(
     )?;
     let shader = pointer(virtual_section, pointer(virtual_section, group + 0x10)?)?;
     let binding = pointer(virtual_section, shader + 0x10)?;
-    let diffuse = pointer(virtual_section, pointer(virtual_section, binding)? + 0x30)?;
-    let mut expected = old.shaders.clone();
-    let original_key = *expected[0]
-        .texture_keys
-        .first()
-        .ok_or("Liaison diffuse absente")?;
-    if Some(word(virtual_section, diffuse + 8)?) != original_key {
-        return Err("La texture diffuse du matériau ne correspond pas au profil converti".into());
-    }
-    expected[0].texture_keys[0] = Some(key);
-    put_word(virtual_section, binding, VIRTUAL + embedded as u64)?;
-    if expected[0].name_hash == PAINTED {
-        clear_borrowed(virtual_section, binding, &mut expected[0].texture_keys)?;
+    if effect.is_some() {
+        for i in super::terrain_material::LAYERS {
+            put_word(virtual_section, binding + i * 8, VIRTUAL + embedded as u64)?;
+        }
+    } else {
+        let diffuse = pointer(virtual_section, pointer(virtual_section, binding)? + 0x30)?;
+        let original_key = *expected[0]
+            .texture_keys
+            .first()
+            .ok_or("Liaison diffuse absente")?;
+        if Some(word(virtual_section, diffuse + 8)?) != original_key {
+            return Err(
+                "La texture diffuse du matériau ne correspond pas au profil converti".into(),
+            );
+        }
+        expected[0].texture_keys[0] = Some(key);
+        put_word(virtual_section, binding, VIRTUAL + embedded as u64)?;
+        if expected[0].name_hash == PAINTED {
+            clear_borrowed(virtual_section, binding, &mut expected[0].texture_keys)?;
+        }
     }
     let offset = virtual_section.len().next_multiple_of(16);
     virtual_section.resize(offset, 0);
@@ -87,7 +124,13 @@ pub(super) fn pack(
         let start = 0x70 + level * 4;
         virtual_section[start..start + 4].copy_from_slice(&distance.to_le_bytes());
     }
+    if terrain {
+        super::terrain_collision::install(virtual_section, &old, &ids)?;
+    }
     let checked = read_drawable(virtual_section, Some(&sections.physical))?;
+    if terrain {
+        super::terrain_collision::verify(virtual_section, &checked)?;
+    }
     if checked_triangle_counts(&checked)? != old_counts
         || !same_geometry(&old, &checked)?
         || checked.box_min != old.box_min
@@ -138,7 +181,9 @@ fn clear_borrowed(bytes: &mut [u8], binding: usize, keys: &mut [Option<u64>]) ->
             Some(expected) => {
                 let texture = pointer(bytes, pointer(bytes, at)? + 0x30)?;
                 if word(bytes, texture + 8)? != expected {
-                    return Err("Une texture du matériau ne correspond pas au profil converti".into());
+                    return Err(
+                        "Une texture du matériau ne correspond pas au profil converti".into(),
+                    );
                 }
                 put_word(bytes, at, 0)?;
                 *key = None;
@@ -279,7 +324,10 @@ fn same_geometry(before: &Drawable, after: &Drawable) -> Result<bool> {
 
 fn write_loose(sections: Rpf9Sections, output: &Path) -> Result<()> {
     let file_data = super::stream_resource::stored_rsc8(sections, 0xb1)?;
-    let mut file = fs::OpenOptions::new().create_new(true).write(true).open(output)?;
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .open(output)?;
     Ok(file.write_all(&file_data)?)
 }
 

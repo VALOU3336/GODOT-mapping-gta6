@@ -16,6 +16,8 @@ inline constexpr float spawn_enter = 95.f;
 inline constexpr float spawn_leave = 170.f;
 inline constexpr size_t mask_budget = 32;
 inline constexpr size_t spawn_budget = 256;
+inline constexpr size_t terrain_spawn_budget = 368;
+inline constexpr float arrival_margin = 8.f;
 inline constexpr unsigned prop_changes_per_tick = 4;
 inline constexpr float prop_rebalance_margin = 10.f;
 
@@ -26,6 +28,33 @@ struct State {
     unsigned retry_at{};
     bool destroyed{};
     unsigned release_until{};
+};
+
+// Terrain exports use the south-west corner as pivot. The four neighbours
+// at a seam have to be ready together before releasing an arrival.
+inline bool terrain_tile(const Entry& e) {
+    if (e.mask || !e.spawn) return false;
+    const auto& s = *e.spawn;
+    return s.prop && s.prop->exact_pivot && s.prop->collision && !s.prop->damageable
+        && s.type == 0 && s.heading == 0 && s.name.starts_with("mapper_t3_")
+        && s.name.size() == 35 && s.model == name64(s.name);
+}
+inline bool underfoot(const Entry& e, Point p, float margin = 0.f) {
+    if (!terrain_tile(e)) return false;
+    const auto a = e.spawn->at;
+    return std::abs(p.x-a.x-2.f) <= 2.45f + margin && std::abs(p.y-a.y-2.f) <= 2.45f + margin
+        && std::abs(p.z-a.z) <= 23.f;
+}
+
+inline bool exact_palm(const Spawn& s) {
+    return !s.prop && s.type == 0 &&
+        (s.name.starts_with("veg_tree_palm_") || s.name.starts_with("veg_bush_palm_"))
+        && s.model == name64(s.name);
+}
+
+struct Footprint {
+    unsigned tiles{}, created{};
+    bool ready() const { return tiles && tiles == created; }
 };
 
 class Runtime {
@@ -50,6 +79,29 @@ public:
             if (current.masked || current.created.valid()) retired_.push_back(std::move(current));
         }
         states_ = std::move(revised);
+        has_terrain_ = std::any_of(states_.begin(), states_.end(), [](const State& s){return terrain_tile(s.entry);});
+    }
+
+    bool has_terrain() const { return enabled_ && has_terrain_; }
+    Footprint footprint(Point p, float margin = 0.f) const {
+        Footprint f;
+        if (has_terrain() && valid(p)) for (const auto& state : states_) {
+            if (!underfoot(state.entry, p, margin)) continue;
+            ++f.tiles;
+            if (state.created.valid()) ++f.created;
+        }
+        return f;
+    }
+    template<class Check>
+    bool surface_loaded(Point p, Check check, float margin = 0.f) const {
+        if (!has_terrain() || !valid(p)) return false;
+        bool found = false;
+        for (const auto& s : states_) {
+            if (!underfoot(s.entry,p,margin)) continue;
+            if (!s.created.valid() || !check(s.created,*s.entry.spawn)) return false;
+            found = true;
+        }
+        return found;
     }
 
     bool enabled() const { return enabled_; }
@@ -132,9 +184,15 @@ public:
             if (outside(player, point, entry.mask ? mask_enter : spawn_enter)) continue;
             if (entry.spawn && outside(player, entry.spawn->at, spawn_enter)) continue;
             if (std::any_of(retired_.begin(), retired_.end(), [&](const State& old) { return old.entry.id == entry.id; })) continue;
-            order_.push_back({distance_squared(player, point), &state});
+            // Compare tile centres in the horizontal plane. The pivot of a
+            // raised island may be far below other objects at the same XY.
+            const bool terrain = terrain_tile(entry);
+            const auto centre = terrain ? Point{point.x+2.f,point.y+2.f,player.z} : point;
+            order_.push_back({distance_squared(player, centre), &state, underfoot(entry, player), terrain});
         }
         std::sort(order_.begin(), order_.end(), [](const Candidate& a, const Candidate& b) {
+            if (a.floor != b.floor) return a.floor;
+            if (a.terrain != b.terrain) return a.terrain;
             if (bool(a.state->entry.mask) != bool(b.state->entry.mask)) return bool(a.state->entry.mask);
             return a.distance < b.distance;
         });
@@ -152,7 +210,7 @@ public:
             }
             if (entry.spawn && !state.created.valid()) {
                 auto displaced = active_props_.end();
-                if (active_spawns >= spawn_budget) {
+                if (active_spawns >= (has_terrain_ ? terrain_spawn_budget : spawn_budget)) {
                     if (!batchable_prop(entry) || active_props_.empty()) continue;
                     displaced = std::max_element(active_props_.begin(), active_props_.end(), [](const Candidate& a, const Candidate& b) {
                         return a.distance < b.distance;
@@ -163,7 +221,8 @@ public:
                 }
                 if (++queries > 8) break;
                 if (entry.spawn->prop ? !game.prepare_prop(*entry.spawn) : !game.collision_ready(entry.spawn->at)) {
-                    state.retry_at = cycle_ + 6;
+                    state.retry_at = cycle_ + (candidate.floor ? 1 : 6);
+                    if (candidate.floor) return;
                     continue;
                 }
                 if (displaced != active_props_.end()) {
@@ -187,6 +246,7 @@ public:
                 }
                 game.report("addition created", entry.id);
                 ++active_spawns;
+                if (candidate.floor) return; // spawnObject yields. Recheck arrival before another spawn.
             }
             if (entry.mask) {
                 // Spawn first. A failed replacement must never leave a hole in the scene.
@@ -207,7 +267,7 @@ public:
     }
 
 private:
-    struct Candidate { float distance; State* state; };
+    struct Candidate { float distance; State* state; bool floor{}; bool terrain{}; };
     static bool outside(Point player, Point at, float distance) { return distance_squared(player, at) > distance * distance; }
     static bool batchable_prop(const Entry& entry) {
         return !entry.mask && entry.spawn && entry.spawn->prop && entry.spawn->prop->exact_pivot;
@@ -237,6 +297,7 @@ private:
     std::vector<State*> departures_;
     unsigned cycle_ = 0;
     bool enabled_ = true;
+    bool has_terrain_ = false;
 };
 
 } // namespace maploader

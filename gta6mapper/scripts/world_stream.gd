@@ -188,7 +188,7 @@ func _add_colliders(node: Node, kind: String) -> void:
 		mi.add_child(body)
 
 func status() -> String:
-	if not ready_manifest: return MapperI18n.text("Carte non préparée · outils > Préparer la carte")
+	if not ready_manifest: return MapperI18n.text("Carte non préparée")
 	var hd = 0
 	for id in loaded:
 		if ":" in str(id): hd += 1

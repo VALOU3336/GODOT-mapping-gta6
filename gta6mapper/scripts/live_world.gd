@@ -95,7 +95,7 @@ func start_provider() -> void:
 	pid = -1
 	var game := MapperPaths.game()
 	if game.is_empty() or not FileAccess.file_exists(game.path_join("levels.rpf")):
-		message = MapperI18n.text("Configure le dossier du jeu dans Outils → Paramètres")
+		message = MapperI18n.text("Choisis le dossier du jeu dans les Paramètres")
 		return
 	var exe := MapperPaths.root() + "/tools/mapper-stream-6.exe"
 	if not FileAccess.file_exists(exe):
@@ -198,7 +198,7 @@ func _process(dt: float) -> void:
 			var error_file := control_dir + "/error.txt"
 			message = FileAccess.get_file_as_string(error_file).left(180) if FileAccess.file_exists(error_file) else MapperI18n.text("Fournisseur de détail arrêté")
 			if "search index" in message:
-				message = MapperI18n.text("Détail en attente de l’index du jeu · Outils → Préparer la carte")
+				message = MapperI18n.text("Détail en attente · prépare la carte depuis l’accueil")
 			pid = -1
 			changed.emit()
 			return
@@ -582,7 +582,7 @@ func pick_instance(from: Vector3, direction: Vector3) -> Dictionary:
 		var hit := camera.get_world_3d().direct_space_state.intersect_ray(query)
 		if hit.is_empty(): return {}
 		var body = hit.collider
-		if not body.is_visible_in_tree():
+		if not body.is_visible_in_tree() or body.get_meta("map_kind", "") == "terrain":
 			excluded.append(hit.rid)
 			continue
 		if body.get_meta("map_kind", "") != "live": return {}

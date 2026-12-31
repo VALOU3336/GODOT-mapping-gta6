@@ -24,11 +24,11 @@ static func check_first_run(app: Node) -> bool:
 		return false
 	var settings := "Settings" if expected == "en" else "Paramètres"
 	var titled := false
-	for dialog in app.ui.find_children("*", "AcceptDialog", true, false):
-		if dialog.title == settings and dialog.visible: titled = true
+	for option in app.shell.home.root.find_children("*", "Button", true, false):
+		if option.text == settings and option.is_visible_in_tree(): titled = true
 	var cfg := ConfigFile.new()
-	if not titled or cfg.load(MapperI18n.SETTINGS) != OK or cfg.get_value("interface", "confirmed", false) != true:
-		push_error("Initial settings were not translated or the explicit choice was not written.")
+	if not titled or not app.shell.home.setup.visible or cfg.load(MapperI18n.SETTINGS) != OK or cfg.get_value("interface", "confirmed", false) != true:
+		push_error("The home screen was not translated, hides the first steps, or the explicit choice was not written.")
 		return false
 	print("FIRST-RUN SETTINGS ", settings)
 	return true
@@ -45,11 +45,8 @@ static func run(app: Node, portable_error: Error) -> bool:
 	if "--expect-chooser" in args: problem = "first-run chooser was skipped"
 	if "--expect-unset" in args and FileAccess.file_exists(MapperI18n.SETTINGS): problem = "headless startup wrote a language"
 	if problem.is_empty() and MapperI18n.locale != expected: problem = "wrong locale"
-	var menu := "Project" if expected == "en" else "Projet"
-	var found := false
-	for node in app.ui.find_children("*", "MenuButton", true, false):
-		if node.text == menu: found = true
-	if problem.is_empty() and not found: problem = "missing project menu"
+	var menu := "Save" if expected == "en" else "Enregistrer"
+	if problem.is_empty() and app.shell.project_menu.get_popup().get_item_text(0) != menu: problem = "missing project menu"
 	if problem.is_empty() and app.world.ready_manifest != ("--expect-cached" in args): problem = "unexpected initial map state"
 	if problem.is_empty() and "--switch-en" in args:
 		app.language_dialog()

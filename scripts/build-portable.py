@@ -27,7 +27,8 @@ OPENRAGE_FILES = frozenset(("openrage.exe", "LICENSE", "LICENSE-AGPL-3.0", "NOTI
 VICERPF_FILES = frozenset(("vicerpf.exe", "vicerpf_mods.dll", "LICENSE", "README.md", "THIRD_PARTY_NOTICES.md"))
 OPEN_ROOT = "openrage-v0.8.0-windows-x86_64/"
 VICE_ROOT = "vicerpf-v0.3.0-windows-x64/"
-TESTS = ("runtime_export", "custom_prop_library", "custom_prop_size", "prop_bundle_geometry", "folder_export", "plot_clearing")
+TESTS = ("runtime_export", "custom_prop_library", "custom_prop_size", "prop_bundle_geometry", "folder_export", "plot_clearing",
+    "shell_workflow", "terrain", "terrain_ui")
 EPOCH = (2000, 1, 1, 0, 0, 0)
 
 def digest(data):
@@ -55,7 +56,7 @@ def pack(deps, stage, facade_native):
     mapper = {
         file: (ROOT / file).read_bytes() for file in (
             "tools/mapper_assets.py", "scripts/launch-prop-mapping.ps1",
-            "docs/27_PORTABLE.md", "docs/28_VODKA_091.md", "docs/29_VIDER_UNE_PARCELLE.md", "docs/portable-licenses.txt",
+            "docs/27_PORTABLE.md", "docs/28_VODKA_091.md", "docs/29_VIDER_UNE_PARCELLE.md", "docs/30_TERRAFORMING.md", "docs/portable-licenses.txt",
         )
     }
     mapper.update(select(deps, "python.zip", "", PY_FILES, "tools/python/"))

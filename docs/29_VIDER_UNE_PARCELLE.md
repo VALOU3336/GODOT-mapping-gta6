@@ -6,11 +6,11 @@ Pour remplacer un bâtiment du jeu par ton mapping, ne supprime pas ses morceaux
 
 ## Tracer la parcelle
 
-1. Attends que le détail de la zone soit affiché, puis ouvre **Monde → Vider la parcelle…**. La vue de dessus est la plus pratique.
+1. Attends que le détail de la zone soit affiché, puis ouvre **Modifier la ville → Vider une parcelle**. La vue de dessus est la plus pratique.
 2. Clique un premier coin **au niveau du sol**, puis le coin opposé. Échap annule.
 3. Ajuste le centre, la taille, le cap, la hauteur du sol et la hauteur à vider. La boîte colorée suit tes réglages. Ce qui se trouve au niveau du sol ou dessous reste en place. Le terrain reste aussi quand il monte plus haut que ton premier coin.
 
-Les objets d’origine qui sont en grande partie dans la boîte disparaissent de la vue détaillée. Un arbre, un lampadaire ou un autre objet part quand son pied est dans la boîte. Ils reviennent si tu désactives la parcelle ou avec **Monde → Comparer avec l’original**. Rouvre le menu pour modifier, dupliquer, désactiver, supprimer ou cadrer une parcelle. Ctrl+Z annule chaque changement.
+Les objets d’origine qui sont en grande partie dans la boîte disparaissent de la vue détaillée. Un arbre, un lampadaire ou un autre objet part quand son pied est dans la boîte. Ils reviennent si tu désactives la parcelle ou avec **Voir l’original**. Rouvre **Vider une parcelle** pour modifier, dupliquer, désactiver, supprimer ou cadrer une parcelle. Ctrl+Z annule chaque changement.
 
 ## Analyser et garder un objet
 
@@ -18,9 +18,9 @@ Les objets d’origine qui sont en grande partie dans la boîte disparaissent de
 
 ## Exporter
 
-**Projet → Exporter vers un dossier…** ajoute les fichiers corrigés dans `stream/stock/`. L’installation du jeu n’est jamais modifiée. Si la parcelle ne peut pas être vidée, l’export est refusé et la raison est affichée.
+**Exporter → Partager un dossier** ajoute les fichiers corrigés dans `stream/stock/`. L’installation du jeu n’est jamais modifiée. Si la parcelle ne peut pas être vidée, l’export est refusé et la raison est affichée.
 
-L’occlusion est corrigée sans réglage, même sans parcelle, autour des objets que tu ajoutes, supprimes, masques, déplaces ou remplaces. Les véhicules et les objets de moins d’un mètre sont ignorés. Si cette correction échoue, le mapping est exporté comme avant et une note le signale. **Exporter jeu** ne l’inclut pas quand le mapping contient seulement des placements.
+L’occlusion est corrigée sans réglage, même sans parcelle, autour des objets que tu ajoutes, supprimes, masques, déplaces ou remplaces. Les véhicules et les objets de moins d’un mètre sont ignorés. Si cette correction échoue, le mapping est exporté comme avant et une note le signale. **Jouer sur ce PC** ne l’inclut pas quand le mapping contient seulement des placements.
 
 ## Utiliser le mapping dans VI MP
 
@@ -30,7 +30,7 @@ Si la ressource vient d’un export sans `projet.txt`, retire-la du dossier du s
 
 Pour partir d’un mapping existant et en faire un autre, crée un nouveau projet. **Enregistrer sous…** garde le même identifiant, et le Mapper prend alors le premier mapping pour une ancienne version du second.
 
-Deux ressources ne peuvent pas fournir le même fichier : la première démarrée gagne. Si tu as plusieurs mappings dans un quartier, indique le dossier `resources` du serveur dans **Outils → Paramètres…**. L’export repart alors des fichiers déjà modifiés par tes autres ressources et nomme celles qui sont concernées. Démarre le nouveau mapping avant elles, ou retire de l’ancienne ressource les fichiers cités. Au-delà de quatre fichiers, la liste complète est dans `fichiers-communs.txt`, dans le dossier exporté. Le dossier du serveur est seulement lu. S’il est introuvable, l’export le signale et part des fichiers du jeu.
+Deux ressources ne peuvent pas fournir le même fichier : la première démarrée gagne. Si tu as plusieurs mappings dans un quartier, indique le dossier `resources` du serveur dans les **Paramètres**. L’export repart alors des fichiers déjà modifiés par tes autres ressources et nomme celles qui sont concernées. Démarre le nouveau mapping avant elles, ou retire de l’ancienne ressource les fichiers cités. Au-delà de quatre fichiers, la liste complète est dans `fichiers-communs.txt`, dans le dossier exporté. Le dossier du serveur est seulement lu. S’il est introuvable, l’export le signale et part des fichiers du jeu.
 
 ### Plusieurs mappings avec des props personnalisés
 
@@ -73,9 +73,9 @@ Le kit contrôle les fichiers `.zmap` et `.zdd` comme les `.zdr` et `.zbn`. Une 
 
 ## English
 
-**World → Clear a plot…** removes a whole original building with its far versions, its collisions and the invisible occlusion volumes that made floors or walls vanish at some camera angles. Click a first corner at ground level, then the opposite corner. Use **Analyse** to list what goes and tick what you want to keep, then use **Project → Export to folder…**. The repaired files go to `stream/stock/`. Your game installation is only read.
+**Edit the city → Clear a plot** removes a whole original building with its far versions, its collisions and the invisible occlusion volumes that made floors or walls vanish at some camera angles. Click a first corner at ground level, then the opposite corner. Use **Analyse** to list what goes and tick what you want to keep, then use **Export → Share a folder**. The repaired files go to `stream/stock/`. Your game installation is only read.
 
-- **VI MP** · Copy `mapping.rmp` to `maps/` and the whole `stream/` folder to your resource. When two resources provide the same file, the first one started wins. Set your server's `resources` folder in **Tools → Settings…** so that an export starts from files your other resources already changed.
+- **VI MP** · Copy `mapping.rmp` to `maps/` and the whole `stream/` folder to your resource. When two resources provide the same file, the first one started wins. Set your server's `resources` folder in **Settings** so that an export starts from files your other resources already changed.
 - **Several mappings with custom props** · Each export provides up to three shared `.ztyp` files. Put the mappings in one project, or build shared registries with the command above.
 - **Your building** · Add a solid floor, since the game often has none under a building. Collisions are at most 16 boxes per GLB, so model walls separately to keep doorways open. A custom prop is drawn up to about 145 m.
 - **Sharing** · `stream/stock/` holds modified copies of game files, and `fichiers-communs.txt` names your server resources. Keep such exports for your own server.

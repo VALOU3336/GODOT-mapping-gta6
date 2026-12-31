@@ -2,6 +2,7 @@
 __pycache__/
 target/
 /build/
+/Kit-Props-Custom-VODKA/bin/
 /cache/
 /diagnostics/
 /mapping_app/
