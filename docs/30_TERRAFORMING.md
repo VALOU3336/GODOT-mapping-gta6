@@ -1,8 +1,8 @@
-# Terraforming expérimental · Mapper 3.6.0
+# Terraforming expérimental · Mapper 3.6.1
 
 ## Essayer la sculpture
 
-Commence un nouveau projet, va sur une zone dégagée et attends que ses détails soient visibles. Pour partir d’un exemple, télécharge [Ile-Littoral.json](https://github.com/VALOU3336/GODOT-mapping-gta6/blob/v3.6.0/docs/exemples/Ile-Littoral.json) et ouvre-le depuis l’accueil avec **Ouvrir un fichier…**. L’île est au large de Vice City, autour de X = 2460, Y = 224, Z = 3,20 m. Ses 73 carrés descendent sous le niveau de l’eau. Le sable et la roche utilisent une texture de ton jeu : si elle manque dans ton cache, le Mapper affiche **Sol absent** et tu dois choisir ces deux sols dans la ville avant d’exporter.
+Commence un nouveau projet, va sur une zone dégagée et attends que ses détails soient visibles. Pour partir d’un exemple, télécharge [Ile-Littoral.json](https://github.com/VALOU3336/GODOT-mapping-gta6/blob/v3.6.1/docs/exemples/Ile-Littoral.json) et ouvre-le depuis l’accueil avec **Ouvrir un fichier…**. L’île est au large de Vice City, autour de X = 2460, Y = 224, Z = 3,20 m. Ses 73 carrés descendent sous le niveau de l’eau. Le sable et la roche utilisent une texture de ton jeu : si elle manque dans ton cache, le Mapper affiche **Sol absent** et tu dois choisir ces deux sols dans la ville avant d’exporter.
 
 1. Clique sur **Terrain** en haut de la fenêtre, ou appuie sur **T**. Le cercle rose montre la taille du pinceau : règle-la avec **Ctrl + molette** ou le curseur **Taille**. Glisse avec le bouton gauche, puis relâche. Chaque passage peut être annulé par Ctrl + Z et rétabli par Ctrl + Y.
 2. Les outils sont en bas, et sur les touches **1 à 6**. **Élever** ajoute de la hauteur. **Abaisser** retire cette surépaisseur jusqu'au niveau de départ. **Lisser** atténue les irrégularités. Avec **Aplanir**, saisis la hauteur visée ou prélève-la sur la carte avec la pipette ou Ctrl + clic. À force maximale, le centre du pinceau rejoint la cible dans les limites du relief ajouté.

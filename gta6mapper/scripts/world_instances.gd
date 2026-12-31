@@ -153,6 +153,7 @@ static func make_solid(group: Node3D, until := 0) -> bool:
 		while part.shapes.size() < MapperModelFile.pieces(part):
 			if until > 0 and Time.get_ticks_usec() >= until: return false
 			part.shapes.append(MapperModelFile.shape(part, part.shapes.size()))
+		part.faces.data = PackedByteArray()
 		var body := solid_body()
 		for entry in waiting[0].entries:
 			var xf: Transform3D = entry.pose * part.xf

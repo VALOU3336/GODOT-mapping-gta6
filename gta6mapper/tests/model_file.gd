@@ -1,9 +1,42 @@
 extends SceneTree
-# Prepared models: read as written, solid when a ray needs them, and handed to the library by name.
+# Prepared models: read as written, from a file or over the line to the tool, solid when a ray
+# needs them, and handed to the library by name.
 
 const NAME := "prop_essai_optimisation"
 var failed := 0
 var folder := ""
+
+# Stands for mapper-stream: answers one caller with the files of a folder.
+class Tool:
+	extends RefCounted
+	const KEY := "0123456789abcdef0123456789abcdef"
+	var server := TCPServer.new()
+	var thread := Thread.new()
+	var folder := ""
+	var calls := []
+
+	func _init(from: String) -> void:
+		folder = from
+		server.listen(0, "127.0.0.1")
+		thread.start(serve)
+
+	func serve() -> void:
+		while not server.is_connection_available(): OS.delay_msec(1)
+		var peer := server.take_connection()
+		if peer.get_data(32)[1].get_string_from_ascii() != KEY: return
+		while true:
+			var length: Array = peer.get_data(1)
+			var name: String = peer.get_data(length[1][0])[1].get_string_from_ascii()
+			calls.append(name)
+			if name == "fin.model":
+				server.stop()
+				peer.disconnect_from_host()
+				return
+			var file := folder + ("/textures/" if name.ends_with(".tex") else "/") + name
+			var bytes := FileAccess.get_file_as_bytes(file) if FileAccess.file_exists(file) else PackedByteArray()
+			var head := PackedByteArray([0, 0, 0, 0])
+			head.encode_u32(0, bytes.size())
+			peer.put_data(head + bytes)
 
 func _initialize() -> void: call_deferred("run")
 
@@ -106,6 +139,20 @@ func test_reading() -> void:
 	check(MapperModelFile.read(folder + "/0d0d0d0d.model").is_empty() and MapperModelFile.read(folder + "/absent.model").is_empty(), "A cut or missing file is refused")
 	check(MapperModelFile.hash_of("Ambulance") == "45d56ada" and MapperModelFile.hash_of("comet2") == "c1ae4d16", "Names give the hashes of the game")
 
+func test_line() -> void:
+	var tool := Tool.new(folder)
+	var address := folder + "/provider.json"
+	check(MapperModelFile.read("0a0a0a0a.model", MapperModelLink.new(address)).has("lost"), "Before the tool has told where it is, nothing is lost for good")
+	write(address, JSON.stringify({"state": "ready", "port": tool.server.get_local_port(), "key": Tool.KEY}).to_ascii_buffer())
+	var link := MapperModelLink.new(address)
+	var data := MapperModelFile.read("0a0a0a0a.model", link)
+	var twin := MapperModelFile.read(folder + "/0a0a0a0a.model")
+	check(data.get("parts", []).size() == 1 and data.pictures[0] != null and tool.calls == ["0a0a0a0a.model", "essai.tex"], "A model and its pictures come over the line")
+	check(data.parts[0].mesh.surface_get_arrays(0) == twin.parts[0].mesh.surface_get_arrays(0) and data.parts[0].faces.data == twin.parts[0].faces.data, "They are the ones a file would give")
+	check(MapperModelFile.read("absent.model", link).is_empty() and not link.refused, "What the tool does not have is not asked for again")
+	check(MapperModelFile.read("fin.model", link).has("lost") and link.refused, "A line that breaks loses nothing for good")
+	tool.thread.wait_to_finish()
+
 func rows(at: Vector3) -> String:
 	return Marshalls.raw_to_base64(PackedFloat32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, at.x, at.y, at.z]).to_byte_array())
 
@@ -129,6 +176,7 @@ func test_world(app) -> void:
 	check(live.pick_instance(at + Vector3(0, 40, 5), Vector3.FORWARD).is_empty() and live.hollow.has("0a0a0a0a"), "A ray that misses it builds nothing")
 	var hit := live.pick_instance(at + Vector3(700, 1, 5), Vector3.FORWARD)
 	check(not hit.is_empty() and live.world_records.has(hit.get("world_id", "")) and live.hollow.is_empty(), "A ray that meets it is stopped in the same frame")
+	check(live.definitions["0a0a0a0a"].parts[0].faces.data.is_empty(), "Its triangles are not kept twice")
 	live.wanted["0a0a0a0a"] = {"poses": rows(at + Vector3(0, 0, -2)), "label": "mur", "signature": 2}
 	live.mount_model("0a0a0a0a")
 	check(live.groups.size() == 1 and live.world_records.size() == 1, "New placements replace the previous ones at once")
@@ -174,6 +222,7 @@ func test_library(app) -> void:
 func run() -> void:
 	folder = MapperPaths.root().path_join("diagnostics/modeles-%d" % OS.get_process_id())
 	test_reading()
+	test_line()
 	var app = load("res://main.tscn").instantiate()
 	root.add_child(app)
 	await process_frame

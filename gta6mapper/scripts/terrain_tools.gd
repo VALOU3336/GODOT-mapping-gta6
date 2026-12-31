@@ -181,6 +181,7 @@ func refresh_palette():
 	if loaded_layers == layers and not missing: return
 	loaded_layers = layers.duplicate()
 	missing = false
+	var lost := []
 	for i in 4:
 		var img := MapperTerrainMesh.layer_image(layers[i], i)
 		var title := text(GROUNDS[i])
@@ -188,6 +189,7 @@ func refresh_palette():
 			title = text("Sol absent")
 			img = MapperTerrainMesh.default_image(i)
 			missing = true
+			lost.append(str(layers[i]).left(64))
 		elif layers[i] != MapperTerrain.DEFAULTS[i]:
 			title = text("Sol du jeu")
 		var small := img.duplicate() as Image
@@ -195,6 +197,7 @@ func refresh_palette():
 		material.set_shader_parameter("layer" + str(i), ImageTexture.create_from_image(img))
 		ground_buttons[i].text = title
 		ground_buttons[i].icon = MapperIcons.swatch(small)
+	if app.live_world != null: app.live_world.lost_grounds = lost
 
 func sync(force := false):
 	if cursor == null: return
@@ -399,6 +402,7 @@ func sample(mouse: Vector2):
 	var live = app.live_world
 	var hit: Dictionary = live.pick_instance(app.cam.project_ray_origin(mouse), app.cam.project_ray_normal(mouse))
 	var sources := {}
+	var grounds := {}
 	if not hit.is_empty():
 		var model: String = live.world_records[hit.world_id].base.model
 		for part in live.definitions.get(model, {}).get("parts", []):
@@ -406,8 +410,9 @@ func sample(mouse: Vector2):
 			for i in mesh.get_surface_count():
 				var m := mesh.surface_get_material(i)
 				if m == null or not m.has_meta("terrain_atlas"): continue
-				var digest := MapperModelFile.ground_digest(str(m.get_meta("terrain_atlas")))
-				if MapperTerrain.valid_layer(digest + "/0", 0): sources[digest] = true
+				grounds[str(m.get_meta("terrain_atlas"))] = true
+		for digest in live.ground_digests(grounds.keys()):
+			if MapperTerrain.valid_layer(digest + "/0", 0): sources[digest] = true
 	if sources.is_empty():
 		app.status(MapperI18n.text("Pas de texture de sol à cet endroit. Attends le détail ou vise un autre sol."))
 		return

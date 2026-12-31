@@ -9,7 +9,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 KIT = "Kit-Props-Custom-VODKA/"
 DEV_LOADER = "CC5F27A0374375ED8FC7B449483FFFD449BC267B4F23A9E9A430274620DBB43E"
-VERSION = "3.6.0"
+VERSION = "3.6.1"
 
 def sha(blob):
     return hashlib.sha256(blob).hexdigest().upper()
@@ -51,7 +51,7 @@ def native_tool(path):
 def stream_tool(path):
     """The tool that reads the game's models for the editor. The one of the 3.3.0 package writes a format it no longer reads."""
     blob = Path(path).read_bytes() if path else b""
-    if blob[:2] != b"MZ" or b"--library" not in blob or b"library-models.json" not in blob:
+    if blob[:2] != b"MZ" or b"--library" not in blob or b"line.json" not in blob:
         raise RuntimeError("Build mapper-stream from this checkout and pass it with --mapper-stream")
     return blob
 
@@ -83,7 +83,7 @@ def make_kit(deps, stage, facade_native, mapper_stream):
             raise RuntimeError(f"Missing from the runtime package: {name}")
         files[KIT + name] = native
     print("facade-native SHA-256", sha(native))
-    files["tools/mapper-stream-7.exe"] = stream
+    files["tools/mapper-stream-8.exe"] = stream
     print("mapper-stream SHA-256", sha(stream))
     files[KIT + "SHA256SUMS.txt"] = "".join(
         f"{sha(data)}  {name[len(KIT):]}\n" for name, data in sorted(files.items())

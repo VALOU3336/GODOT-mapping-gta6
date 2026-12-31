@@ -29,7 +29,7 @@ var thumbnails_directory := MapperPaths.cache() + "/thumbnails"
 var thumbnail_pid := -1
 var thumbnail_job := ""
 const LIMIT := 48
-const TOOL := "/tools/mapper-stream-7.exe"
+const TOOL := "/tools/mapper-stream-8.exe"
 # Vehicles and people, which ViceRPF shows better than the detail tool: it knows their colours and parts.
 var converted: Dictionary = {}
 # Asks the detail provider for models by name; false when it is not running.

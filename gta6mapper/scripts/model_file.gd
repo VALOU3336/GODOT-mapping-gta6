@@ -37,17 +37,22 @@ static func hash_of(name: String) -> String:
 static func path(model: String) -> String:
 	return folder() + "/" + model + EXTENSION
 
-# {"parts": [...], "bytes": int} without materials, empty if unreadable.
-static func read(file: String) -> Dictionary:
-	var data := FileAccess.get_file_as_bytes(file)
+# {"parts": [...], "bytes": int} without materials, empty if unreadable. Over a link the file is
+# only a name, and {"lost": true} says that the line is down.
+static func read(file: String, link: MapperModelLink = null) -> Dictionary:
+	var found = link.fetch(file) if link != null else FileAccess.get_file_as_bytes(file)
+	if found == null: return {"lost": true}
+	var data: PackedByteArray = found
 	if data.size() < 16 or data.decode_u32(0) != MODEL_MAGIC or data.decode_u32(4) != VERSION: return {}
 	var start := 16 + data.decode_u32(8)
 	if start > data.size(): return {}
 	var head = JSON.parse_string(data.slice(16, start).get_string_from_utf8())
 	if not head is Dictionary: return {}
-	var base := file.get_base_dir() + "/textures/"
+	var base := file.get_base_dir() + "/textures/" if link == null else ""
 	var pictures := []
-	for name in head.textures: pictures.append(texture(base + str(name)))
+	for name in head.textures: pictures.append(texture(base + str(name), link))
+	# Without its pictures it would stay grey.
+	if link != null and link.peer == null: return {"lost": true}
 	var parts := []
 	for part in head.parts:
 		var surfaces := []
@@ -67,8 +72,8 @@ static func read(file: String) -> Dictionary:
 		# Whole surfaces at once: created from this thread, without a trip through the main loop.
 		mesh.set("_surfaces", surfaces)
 		if mesh.get_surface_count() != surfaces.size(): return {}
-		# Collisions are read from the file when something needs them.
-		var faces := {"file": file, "at": start + int(part.faces[0]), "triangles": int(part.faces[1]) / TRIANGLE_BYTES}
+		# Collisions are built when something needs them.
+		var faces := {"data": bytes(data, start, part.faces), "triangles": int(part.faces[1]) / TRIANGLE_BYTES}
 		parts.append({"mesh": mesh, "xf": AXES, "shape": null, "faces": faces, "palette": palette})
 	return {"parts": parts, "bytes": int(head.bytes), "materials": head.materials, "textures": head.textures, "pictures": pictures, "base": base}
 
@@ -83,7 +88,7 @@ static func dress(data: Dictionary) -> void:
 
 # A model as nodes, for a preview or a placed object; null if it could not be read.
 static func node(data: Dictionary) -> Node3D:
-	if data.is_empty(): return null
+	if not data.has("parts"): return null
 	if data.has("materials"): dress(data)
 	var root := Node3D.new()
 	for part in data.parts:
@@ -98,12 +103,14 @@ static func bytes(data: PackedByteArray, start: int, place: Array) -> PackedByte
 	return data.slice(start + int(place[0]), start + int(place[0]) + int(place[1]))
 
 # Null when the file is missing or damaged: the surface is then shown in plain colour.
-static func texture(file: String) -> Texture2D:
+static func texture(file: String, link: MapperModelLink = null) -> Texture2D:
 	mutex.lock()
 	var known = textures[file].get_ref() if textures.has(file) else null
 	mutex.unlock()
 	if known != null: return known
-	var data := FileAccess.get_file_as_bytes(file)
+	var found = link.fetch(file) if link != null else FileAccess.get_file_as_bytes(file)
+	if found == null: return null
+	var data: PackedByteArray = found
 	if data.size() < 32 or data.decode_u32(0) != TEXTURE_MAGIC or data.decode_u32(4) != VERSION: return null
 	var image := Image.create_from_data(data.decode_u32(8), data.decode_u32(12), true, data.decode_u32(16) as Image.Format, data.slice(32, 32 + data.decode_u32(20)))
 	if image == null or image.is_empty(): return null
@@ -173,11 +180,6 @@ static func build_material(description: Dictionary, pictures: Array) -> Material
 		plain.albedo_color = Color(0.45, 0.46, 0.47, colour.a)
 	return plain
 
-# The digest under which projects remember a terrain picture; empty until it is written.
-static func ground_digest(name: String) -> String:
-	var file := folder() + "/textures/" + name + ".sol"
-	return FileAccess.get_file_as_string(file).strip_edges() if FileAccess.file_exists(file) else ""
-
 # Forgets the names of what no model uses any more.
 static func trim() -> void:
 	for key in materials.keys(): if materials[key].get_ref() == null: materials.erase(key)
@@ -189,12 +191,8 @@ static func trim() -> void:
 static func shape(part: Dictionary, piece: int) -> ConcavePolygonShape3D:
 	var made := ConcavePolygonShape3D.new()
 	made.backface_collision = true
-	var file := FileAccess.open(part.faces.file, FileAccess.READ)
-	if file == null: return made
-	var first := piece * SHAPE_TRIANGLES
-	var count := mini(SHAPE_TRIANGLES, part.faces.triangles - first)
-	file.seek(part.faces.at + first * TRIANGLE_BYTES)
-	made.set_faces(points(file.get_buffer(count * TRIANGLE_BYTES)))
+	var size := SHAPE_TRIANGLES * TRIANGLE_BYTES
+	made.set_faces(points(part.faces.data.slice(piece * size, (piece + 1) * size)))
 	return made
 
 static func pieces(part: Dictionary) -> int:

@@ -1,6 +1,6 @@
 extends RefCounted
-# Pictures of the library's models: mapper-stream reads them from the game, a few threads
-# load them, and each frame draws a whole row of them. Nothing but the pictures is kept.
+# Pictures of the library's models: mapper-stream reads them from the game, a few threads take
+# them from its memory, and each frame draws a whole row of them. Nothing but the pictures is kept.
 
 const Studio = preload("res://scripts/preview_studio.gd")
 const VIEWS := 16
@@ -22,6 +22,9 @@ var closing := false
 var saving: Array = []
 # The tool finds the models through the index made with the map.
 var without_index := false
+# Models come over a line to the tool. Through files only where something forbids that line.
+var by_files := false
+var line_refused := false
 
 func _init(job) -> void:
 	worker = job
@@ -29,12 +32,21 @@ func _init(job) -> void:
 
 # The models that have to be prepared another way.
 func draw(models: Array[String]) -> Array[String]:
+	var left := await draw_all(models)
+	if line_refused and not by_files and not worker.cancelled():
+		by_files = true
+		left = await draw_all(left)
+	return left
+
+func draw_all(models: Array[String]) -> Array[String]:
 	var left: Array[String] = models
 	DirAccess.make_dir_recursive_absolute(folder)
-	var request := {"models": models, "folder": folder + "/models", "side": TEXTURE_SIDE, "waiting": WAITING}
+	var request := {"models": models, "side": TEXTURE_SIDE, "waiting": WAITING}
+	if by_files: request.folder = folder + "/models"
 	if MapperDocument.write_atomic(folder + "/job.json", JSON.stringify(request, "", false)) != OK: return left
 	var tool := OS.create_process(str(worker.spec.tool), ["--library", str(worker.spec.game), folder], false)
 	if tool < 0: return left
+	closing = false
 	for i in VIEWS: views.append(make_view())
 	for i in LOADERS:
 		var thread := Thread.new()
@@ -44,7 +56,7 @@ func draw(models: Array[String]) -> Array[String]:
 	var expected := models.size()
 	var finished := 0
 	while finished < expected:
-		if worker.cancelled():
+		if worker.cancelled() or (line_refused and not by_files):
 			MapperDocument.write_atomic(folder + "/stop", "stop")
 			break
 		var lines := new_lines(read_up_to)
@@ -65,8 +77,13 @@ func draw(models: Array[String]) -> Array[String]:
 	closing = true
 	for thread in threads: signal_work.post()
 	for thread in threads: thread.wait_to_finish()
+	threads.clear()
 	for task in saving: WorkerThreadPool.wait_for_task_completion(task)
+	saving.clear()
 	for view in views: view.port.queue_free()
+	views.clear()
+	waiting.clear()
+	loaded.clear()
 	while OS.is_process_running(tool): await worker.create_timer(0.05).timeout
 	if finished == 0 and FileAccess.file_exists(folder + "/error.txt"):
 		without_index = "search index" in FileAccess.get_file_as_string(folder + "/error.txt")
@@ -92,6 +109,7 @@ func new_lines(from: int) -> Array:
 	return [text.length(), text.split("\n", false)]
 
 func load_models() -> void:
+	var link := MapperModelLink.new(folder + "/line.json")
 	while true:
 		signal_work.wait()
 		if closing: return
@@ -99,9 +117,10 @@ func load_models() -> void:
 		var item = waiting.pop_front()
 		lock.unlock()
 		if item == null: continue
-		var data := MapperModelFile.read(item[1])
+		var data := MapperModelFile.read(item[1]) if by_files else MapperModelFile.read(item[1].get_file(), link)
 		lock.lock()
 		loaded.append([item[0], item[1], data])
+		if link.refused: line_refused = true
 		lock.unlock()
 
 func make_view() -> Dictionary:
@@ -119,7 +138,7 @@ func draw_row(refused: Dictionary) -> int:
 	var drawn := []
 	for item in row:
 		var node := MapperModelFile.node(item[2])
-		DirAccess.remove_absolute(item[1])
+		if by_files: DirAccess.remove_absolute(item[1])
 		var bounds := MapperAssetStore.measure(node) if node != null else AABB()
 		if bounds.size.length_squared() <= 0.00000001:
 			if node != null: node.free()

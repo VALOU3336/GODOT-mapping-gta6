@@ -5,7 +5,7 @@ signal changed
 signal geometry_finished(key: String, result: Dictionary)
 const EDIT = preload("res://scripts/world_edit.gd")
 const INSTANCES = preload("res://scripts/world_instances.gd")
-const PROVIDER := "/tools/mapper-stream-7.exe"
+const PROVIDER := "/tools/mapper-stream-8.exe"
 var edits: Dictionary = {}
 var edits_by_model: Dictionary = {}
 var world_records: Dictionary = {}
@@ -33,6 +33,13 @@ var last_request := Vector3.INF
 var request_clock := 1.0
 var poll_clock := 0.0
 var library_seq := 0
+# What the library and the terrain have asked the provider for so far.
+var library_request := {"models": []}
+# Digests of grounds the project paints with whose picture is gone. The provider writes them again
+# when their area is shown: it is told which grounds are in sight.
+var lost_grounds: Array = []
+var sought := {}
+var sought_for: Array = []
 var last_snapshot := ""
 var shown_answer := []
 var selection_packet := {}
@@ -54,6 +61,10 @@ var load_queue: Array = []
 var loaded_models: Array = []
 var loading: Dictionary = {}
 var ahead: Array = []
+# Models come over a line to the provider. Through files only where something forbids that line.
+var by_files := false
+var line_refused := false
+var line_lost := false
 const MOUNT_BUDGET_USEC := 4000
 const SOLID_BUDGET_USEC := 1500
 const RELEASE_BUDGET_USEC := 1500
@@ -112,9 +123,11 @@ func start_provider() -> void:
 		if FileAccess.file_exists(control_dir + "/" + file): DirAccess.remove_absolute(control_dir + "/" + file)
 	last_request = Vector3.INF
 	last_snapshot = ""
+	line_refused = false
+	sought_for = []
 	selection_packet.clear()
 	MapperDocument.write_atomic(control_dir + "/alive", "active")
-	pid = OS.create_process(exe, [game, control_dir, str(OS.get_process_id())], false)
+	pid = OS.create_process(exe, [game, control_dir, str(OS.get_process_id())] + (["files"] if by_files else []), false)
 	if pid < 0:
 		message = MapperI18n.text("Impossible de lancer le fournisseur de détail")
 		return
@@ -123,8 +136,40 @@ func start_provider() -> void:
 # Models the library needs, by name. The provider puts them before everything else.
 func prepare_models(names: Array) -> bool:
 	if not enabled or pid < 0 or not FileAccess.file_exists(control_dir + "/provider.json"): return false
+	library_request.models = names
+	return tell_library()
+
+# One file for all of it: a message the provider has not read yet stays in the next one.
+func tell_library(also := {}) -> bool:
 	library_seq += 1
-	return MapperDocument.write_atomic(control_dir + "/library.json", JSON.stringify({"seq": library_seq, "models": names})) == OK
+	var message := library_request.merged(also)
+	message.seq = library_seq
+	return MapperDocument.write_atomic(control_dir + "/library.json", JSON.stringify(message)) == OK
+
+func seek_grounds() -> void:
+	if lost_grounds.is_empty() or not native_ready: return
+	var known := sought.size()
+	for model in groups:
+		for part in definitions.get(model, {}).get("parts", []):
+			for i in part.mesh.get_surface_count():
+				var material: Material = part.mesh.surface_get_material(i)
+				if material != null and material.has_meta("terrain_atlas"): sought[str(material.get_meta("terrain_atlas"))] = true
+	if sought.size() == known and sought_for == lost_grounds: return
+	sought_for = lost_grounds.duplicate()
+	library_request.sought = {"grounds": sought.keys(), "digests": sought_for}
+	tell_library()
+
+# The provider writes the pictures of these grounds, which projects name by their digest. Those digests.
+func ground_digests(names: Array) -> Array:
+	if names.is_empty() or not enabled or pid < 0 or not tell_library({"grounds": names}): return []
+	var file := control_dir + "/library-models.json"
+	var start := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - start < 4000:
+		OS.delay_msec(5)
+		var told = JSON.parse_string(FileAccess.get_file_as_string(file)) if FileAccess.file_exists(file) else null
+		if told is Dictionary and int(told.get("seq", 0)) == library_seq:
+			return told.get("grounds", {}).values().filter(func(digest): return digest is String)
+	return []
 
 func focal_point() -> Vector3:
 	var position := camera.global_position
@@ -202,6 +247,15 @@ func _process(dt: float) -> void:
 		if released:
 			released = false
 			MapperModelFile.trim()
+		if pid >= 0: seek_grounds()
+		if line_lost and pid >= 0:
+			line_lost = false
+			if line_refused and not by_files and OS.is_process_running(pid):
+				by_files = true
+				OS.kill(pid)
+				pid = -1
+				start_provider()
+			else: queue_models()
 		if pid >= 0 and not OS.is_process_running(pid):
 			var error_file := control_dir + "/error.txt"
 			message = FileAccess.get_file_as_string(error_file).left(180) if FileAccess.file_exists(error_file) else MapperI18n.text("Fournisseur de détail arrêté")
@@ -239,6 +293,7 @@ func mount_ready() -> void:
 # --- reading models
 
 func load_models() -> void:
+	var link := MapperModelLink.new(control_dir + "/provider.json")
 	while true:
 		load_signal.wait()
 		load_mutex.lock()
@@ -246,9 +301,10 @@ func load_models() -> void:
 		load_mutex.unlock()
 		if stopping: return
 		if model.is_empty(): continue
-		var data := MapperModelFile.read(MapperModelFile.path(model))
+		var data := MapperModelFile.read(MapperModelFile.path(model)) if by_files else MapperModelFile.read(model + MapperModelFile.EXTENSION, link)
 		load_mutex.lock()
 		loaded_models.append([model, data])
+		if link.refused: line_refused = true
 		load_mutex.unlock()
 
 func queue_models() -> void:
@@ -281,7 +337,9 @@ func finish_loads() -> void:
 		var model: String = done[i][0]
 		loading.erase(model)
 		if stopping: continue
-		if not done[i][1].is_empty(): store_definition(model, done[i][1])
+		if done[i][1].has("parts"): store_definition(model, done[i][1])
+		elif done[i][1].has("lost"): line_lost = true
+		elif not by_files: failures[model] = true
 		elif FileAccess.file_exists(MapperModelFile.path(model)):
 			# Damaged: the provider makes it again next time.
 			failures[model] = true
@@ -364,7 +422,7 @@ func add_edit_placements(next: Dictionary, eye: Vector3) -> void:
 				additional.append(id)
 		if additional.is_empty(): continue
 		if not next.has(model):
-			if not definitions.has(model) and not FileAccess.file_exists(MapperModelFile.path(str(model))): continue
+			if not definitions.has(model) and (failures.has(model) or (by_files and not FileAccess.file_exists(MapperModelFile.path(str(model))))): continue
 			next[model] = {"poses": "", "signature": 0}
 		next[model].additional = additional
 		next[model].signature = hash([next[model].signature, additional])
@@ -610,6 +668,13 @@ func begin_shutdown() -> void:
 
 func stop_loaders() -> void:
 	for thread in loaders: load_signal.post()
+	# One may be waiting for an answer: the provider gives it, or ends the line as it stops.
+	var start := Time.get_ticks_msec()
+	while loaders.any(func(thread): return thread.is_alive()):
+		OS.delay_msec(1)
+		if pid >= 0 and Time.get_ticks_msec() - start > 3000:
+			OS.kill(pid)
+			pid = -1
 	for thread in loaders: thread.wait_to_finish()
 	loaders.clear()
 	loading.clear()

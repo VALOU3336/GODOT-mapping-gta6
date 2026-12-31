@@ -1,30 +1,31 @@
-//! The folder of prepared models, kept between sessions and within a size.
+//! Prepared models: in memory on their way to the editor, or in a folder kept between
+//! sessions and within a size.
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use openrage_app::gta6::world::Lod;
 use sha2::{Digest, Sha256};
 
-use crate::package::{self, Entry, Textures, publish};
+use crate::memory::{Blob, Memory};
+use crate::package::{self, Entry, Place, Textures, publish};
 
 /// Textures are at most this wide and high, like the ones the editor showed before.
 pub const SIDE: u32 = 1024;
-/// Everything prepared together. Reading a model from the game again takes a few milliseconds:
-/// what matters is that a long flight over the city does not fill the disk.
-const LIMIT: u64 = 3 << 30;
+/// Left free on the disk, whatever else is on it: a folder of models shrinks to stay clear of it.
+const RESERVE: u64 = 4 << 30;
 /// Files another Mapper may just have written are left alone.
 const RECENT: Duration = Duration::from_secs(3600);
 
 pub struct Store {
-    folder: PathBuf,
-    /// Terrain pictures as PNG: projects name the grounds they paint with by the digest of these files.
-    grounds: Option<PathBuf>,
+    place: Place,
     textures: Textures,
+    /// What a folder may hold, and what is in it.
+    limit: u64,
     shelf: Mutex<Shelf>,
     /// Held by those who write models, and alone by the one who removes some.
     gate: RwLock<()>,
@@ -88,9 +89,22 @@ impl Shelf {
 }
 
 impl Store {
-    pub fn new(game: &Path, folder: PathBuf, grounds: Option<PathBuf>, side: u32) -> Result<Self> {
-        let textures = Textures::new(game, folder.join("textures"), side)?;
-        Ok(Self { folder, grounds, textures, shelf: Mutex::default(), gate: RwLock::default() })
+    /// Models that stay in a folder, together at most `limit` bytes.
+    pub fn in_folder(game: &Path, folder: PathBuf, side: u32, limit: u64) -> Result<Self> {
+        let pictures = folder.join("textures");
+        fs::create_dir_all(&pictures)?;
+        let textures = Textures::new(game, Place::Folder(pictures), side);
+        Ok(Self { place: Place::Folder(folder), textures, limit, shelf: Mutex::default(), gate: RwLock::default() })
+    }
+
+    /// Models the editor takes from memory: see `hand_over`.
+    pub fn in_memory(game: &Path, side: u32, memory: &Arc<Memory>) -> Self {
+        let place = Place::Memory(Arc::clone(memory));
+        Self { textures: Textures::new(game, place.clone(), side), place, limit: 0, shelf: Mutex::default(), gate: RwLock::default() }
+    }
+
+    fn folder(&self) -> Option<&Path> {
+        match &self.place { Place::Folder(folder) => Some(folder), Place::Memory(_) => None }
     }
 
     fn shelf(&self) -> MutexGuard<'_, Shelf> {
@@ -102,54 +116,59 @@ impl Store {
         self.textures.catalog();
     }
 
-    pub fn path(&self, model: u32) -> PathBuf {
-        self.folder.join(format!("{model:08x}.model"))
-    }
-
     pub fn has(&self, model: u32) -> bool {
-        self.path(model).is_file()
+        self.place.size(&file_of(model)).is_some()
     }
 
-    /// Prepares a model unless it is there. The terrain pictures it shows, or `None` if it cannot be read.
-    pub fn prepare(&self, lod: &Lod, model: u32) -> Option<Vec<String>> {
+    /// Prepares a model unless it is there. Whether it can be read.
+    pub fn prepare(&self, lod: &Lod, model: u32) -> bool {
         let _writing = self.gate.read().unwrap_or_else(|e| e.into_inner());
-        if self.has(model) { return Some(Vec::new()); }
+        if self.has(model) { return true; }
         // A damaged model must cost only itself.
         catch_unwind(AssertUnwindSafe(|| {
             let (name, drawables) = lod.drawables(model)?;
             let package = package::encode(&name, &drawables, &self.textures)?;
-            publish(&self.path(model), &package.file).ok()?;
-            self.shelf().add_new(model, package.file.len() as u64, package.textures);
-            Some(package.grounds)
-        })).ok().flatten()
+            let size = package.file.len() as u64;
+            self.place.put(&file_of(model), package.file).ok()?;
+            if self.folder().is_some() { self.shelf().add_new(model, size, package.textures); }
+            Some(())
+        })).ok().flatten().is_some()
     }
 
-    /// Writes a terrain picture as the PNG its digest names, and the digest next to the textures.
-    pub fn ground(&self, name: &str) -> Option<()> {
-        let grounds = self.grounds.as_ref()?;
-        let note = self.folder.join("textures").join(format!("{}.sol", self.textures.stem(name)));
-        if note.is_file() { return Some(()); }
+    /// A file for the editor, which keeps a model it took; textures stay for the other models.
+    /// What has left memory meanwhile is read from the game again.
+    pub fn hand_over(&self, lod: &Lod, name: &str) -> Option<Blob> {
+        let Place::Memory(memory) = &self.place else { return None };
+        let Some(model) = name.strip_suffix(".model") else { return self.textures.hand_over(name) };
+        let model = u32::from_str_radix(model, 16).ok()?;
+        memory.take(name).or_else(|| self.prepare(lod, model).then(|| memory.take(name)).flatten())
+    }
+
+    /// Writes a terrain picture as a PNG, which projects name by its digest, if that one is wanted.
+    /// The digest.
+    pub fn ground(&self, name: &str, folder: &Path, wanted: impl Fn(&str) -> bool) -> Option<String> {
         let png = package::ground_png(&self.textures.catalog(), name, SIDE)?;
         let digest = format!("{:x}", Sha256::digest(&*png));
-        let file = grounds.join(format!("{digest}.png"));
-        if !file.is_file() {
-            fs::create_dir_all(grounds).ok()?;
+        let file = folder.join(format!("{digest}.png"));
+        if wanted(&digest) && !file.is_file() {
+            fs::create_dir_all(folder).ok()?;
             publish(&file, &png).ok()?;
         }
-        publish(&note, digest.as_bytes()).ok()
+        Some(digest)
     }
 
     /// Counts what earlier sessions left in the folder, the oldest first.
     pub fn count(&self) {
-        let pictures = self.folder.join("textures");
+        let Some(folder) = self.folder() else { return };
+        let pictures = folder.join("textures");
         let sizes: HashMap<String, (SystemTime, u64)> = files_of(&pictures, ".tex").into_iter().map(|(time, size, name)| (name, (time, size))).collect();
-        let mut models = files_of(&self.folder, ".model");
+        let mut models = files_of(folder, ".model");
         models.sort_unstable();
         let mut named = HashSet::new();
         let count = models.len() as i64;
         for (i, (_, size, name)) in models.into_iter().enumerate() {
             let Ok(model) = u32::from_str_radix(name.trim_end_matches(".model"), 16) else { continue };
-            let textures = package::textures_of(&self.folder.join(&name)).into_iter()
+            let textures = package::textures_of(&folder.join(&name)).into_iter()
                 .filter_map(|file| sizes.get(&file).map(|(_, bytes)| Entry { file, bytes: *bytes })).collect::<Vec<_>>();
             named.extend(textures.iter().map(|entry| entry.file.clone()));
             self.shelf().add(model, size, textures, i as i64 - count);
@@ -160,8 +179,9 @@ impl Store {
         }
     }
 
-    /// Notes that these models are shown now, also for the next session.
+    /// Notes that these models are used now, also for the next session.
     pub fn touch(&self, models: &[u32]) {
+        let Some(folder) = self.folder() else { return };
         let mut shelf = self.shelf();
         shelf.clock += 1;
         let clock = shelf.clock;
@@ -171,7 +191,7 @@ impl Store {
         drop(shelf);
         let now = SystemTime::now();
         for model in models {
-            let Ok(file) = fs::File::options().append(true).open(self.path(*model)) else { continue };
+            let Ok(file) = fs::File::options().append(true).open(folder.join(file_of(*model))) else { continue };
             let old = file.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > RECENT));
             if old { let _ = file.set_modified(now); }
         }
@@ -179,19 +199,34 @@ impl Store {
 
     /// Whether the folder has grown over its size.
     pub fn full(&self) -> bool {
-        self.shelf().total > LIMIT
+        let Some(folder) = self.folder() else { return false };
+        let total = self.shelf().total;
+        total > allowed(self.limit, total, crate::free_space(folder))
     }
 
-    /// Removes what was not shown for longest, except these models. The models removed.
+    /// Removes what was not used for longest, except these models. The models removed.
     pub fn make_room(&self, keep: &HashSet<u32>) -> Vec<u32> {
+        let Some(folder) = self.folder() else { return Vec::new() };
         // Nobody may be about to name a texture that goes.
         let _alone = self.gate.write().unwrap_or_else(|e| e.into_inner());
         // Some more room than needed, so that this is not done for every model.
-        let (models, textures) = self.shelf().clear(LIMIT / 10 * 8, keep);
-        for model in &models { let _ = fs::remove_file(self.path(*model)); }
+        let mut shelf = self.shelf();
+        let size = allowed(self.limit, shelf.total, crate::free_space(folder)) / 10 * 8;
+        let (models, textures) = shelf.clear(size, keep);
+        drop(shelf);
+        for model in &models { let _ = fs::remove_file(folder.join(file_of(*model))); }
         self.textures.remove(&textures);
         models
     }
+}
+
+pub fn file_of(model: u32) -> String {
+    format!("{model:08x}.model")
+}
+
+/// The size a folder of models may have on a disk with so much free space, if known.
+fn allowed(limit: u64, total: u64, free: Option<u64>) -> u64 {
+    free.map_or(limit, |free| limit.min((total + free).saturating_sub(RESERVE)))
 }
 
 /// The prepared files of a folder: when each was last shown, its size and its name.
@@ -228,9 +263,19 @@ mod tests {
     }
 
     #[test]
+    fn a_disk_short_of_space_leaves_less_to_the_folder() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(allowed(3 * GIB, 2 * GIB, None), 3 * GIB);
+        assert_eq!(allowed(3 * GIB, 2 * GIB, Some(100 * GIB)), 3 * GIB);
+        assert_eq!(allowed(3 * GIB, 2 * GIB, Some(3 * GIB)), GIB, "the free space it takes to reach the reserve");
+        assert_eq!(allowed(3 * GIB, GIB, Some(GIB)), 0);
+        assert!(crate::free_space(&std::env::temp_dir()).is_some_and(|free| free > 0));
+    }
+
+    #[test]
     fn what_earlier_sessions_left_is_counted_and_orphans_go() {
         let folder = std::env::temp_dir().join(format!("mapper-store-{}", std::process::id()));
-        let store = Store::new(&folder, folder.clone(), None, 16).unwrap();
+        let store = Store::in_folder(&folder, folder.clone(), 16, 1 << 30).unwrap();
         let old = |path: PathBuf, hours: u64| {
             let time = SystemTime::now() - Duration::from_secs(hours * 3600);
             fs::File::options().append(true).open(path).unwrap().set_modified(time).unwrap();

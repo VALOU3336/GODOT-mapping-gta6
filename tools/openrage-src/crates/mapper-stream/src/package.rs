@@ -14,9 +14,9 @@ use openrage_app::gta6_textures::{Catalog, catalog};
 use rage_formats::drawable::{Drawable, Mesh, Shader, param, terrain_atlas_layers};
 use rage_formats::shaders;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
-use crate::texture::{self, HEADER};
+use crate::memory::{Blob, Memory};
+use crate::texture::{self, HEADER, Picture};
 
 const MAGIC: &[u8; 4] = b"GM6M";
 const VERSION: u32 = 1;
@@ -42,6 +42,30 @@ pub fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Where prepared files go: a folder that stays, or memory the editor takes them from.
+#[derive(Clone)]
+pub enum Place {
+    Folder(PathBuf),
+    Memory(Arc<Memory>),
+}
+
+impl Place {
+    /// The size of a file that is there already.
+    pub fn size(&self, name: &str) -> Option<u64> {
+        match self {
+            Place::Folder(folder) => folder.join(name).metadata().ok().filter(|meta| meta.is_file()).map(|meta| meta.len()),
+            Place::Memory(memory) => memory.size(name),
+        }
+    }
+
+    pub fn put(&self, name: &str, bytes: Vec<u8>) -> Result<()> {
+        match self {
+            Place::Folder(folder) => publish(&folder.join(name), &bytes),
+            Place::Memory(memory) => { memory.put(name, bytes); Ok(()) }
+        }
+    }
+}
+
 /// A texture file and the bytes it takes on the graphics card.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -51,18 +75,17 @@ pub struct Entry {
 
 type Slot = Arc<OnceLock<Option<Entry>>>;
 
-/// The textures written so far, each once however many models use it.
+/// The textures prepared so far, each once however many models use it.
 pub struct Textures {
-    folder: PathBuf,
+    place: Place,
     game: PathBuf,
     side: u32,
     known: Mutex<HashMap<String, Slot>>,
 }
 
 impl Textures {
-    pub fn new(game: &Path, folder: PathBuf, side: u32) -> Result<Self> {
-        fs::create_dir_all(&folder)?;
-        Ok(Self { folder, game: game.to_owned(), side, known: Mutex::default() })
+    pub fn new(game: &Path, place: Place, side: u32) -> Self {
+        Self { place, game: game.to_owned(), side, known: Mutex::default() }
     }
 
     /// The list of the game's textures; reading it takes a moment the first time.
@@ -80,36 +103,42 @@ impl Textures {
         let gone: std::collections::HashSet<&str> = files.iter().map(String::as_str).collect();
         self.known.lock().unwrap_or_else(|e| e.into_inner())
             .retain(|_, slot| !matches!(slot.get(), Some(Some(entry)) if gone.contains(entry.file.as_str())));
-        for file in files { let _ = fs::remove_file(self.folder.join(file)); }
-    }
-
-    /// The name of a texture's file: its key, or a digest of the keys of a terrain picture.
-    pub fn stem(&self, name: &str) -> String {
-        if terrain_atlas_layers(name).is_some() {
-            format!("sol-{}-{}", &format!("{:x}", Sha256::digest(name))[..16], self.side)
-        } else {
-            format!("{}-{}", name.to_ascii_lowercase(), self.side)
+        if let Place::Folder(folder) = &self.place {
+            for file in files { let _ = fs::remove_file(folder.join(file)); }
         }
     }
 
     fn prepare(&self, name: &str) -> Option<Entry> {
-        let atlas = terrain_atlas_layers(name);
-        let file = format!("{}.tex", self.stem(name));
-        let path = self.folder.join(&file);
-        if let Some(size) = path.metadata().ok().map(|m| m.len()).filter(|size| *size > HEADER as u64) {
+        let file = format!("{}-{}.tex", name.to_ascii_lowercase(), self.side);
+        if let Some(size) = self.place.size(&file).filter(|size| *size > HEADER as u64) {
             return Some(Entry { file, bytes: size - HEADER as u64 });
         }
+        let picture = self.picture(name)?;
+        let bytes = picture.data.len() as u64;
+        self.place.put(&file, picture.file()).ok()?;
+        Some(Entry { file, bytes })
+    }
+
+    /// A texture of the game, or four grounds in one picture.
+    fn picture(&self, name: &str) -> Option<Picture> {
         let catalog = self.catalog();
         let read = |key: &str, side: u32| catalog.levels(u64::from_str_radix(key, 16).ok()?, side);
-        let picture = match atlas {
+        match terrain_atlas_layers(name) {
             Some(keys) => {
                 let [a, b, c, d] = keys.map(|key| read(key, self.side / 2));
-                texture::atlas([&a?, &b?, &c?, &d?], self.side)?
+                texture::atlas([&a?, &b?, &c?, &d?], self.side)
             }
-            None => texture::complete(&read(name, self.side)?)?,
-        };
-        publish(&path, &picture.file()).ok()?;
-        Some(Entry { file, bytes: picture.data.len() as u64 })
+            None => texture::complete(&read(name, self.side)?),
+        }
+    }
+
+    /// A texture file for the editor, worked out again if it has left memory meanwhile.
+    pub fn hand_over(&self, file: &str) -> Option<Blob> {
+        let Place::Memory(memory) = &self.place else { return None };
+        memory.get(file).or_else(|| {
+            let name = file.strip_suffix(&format!("-{}.tex", self.side))?;
+            Some(memory.put(file, self.picture(name)?.file()))
+        })
     }
 }
 
@@ -127,7 +156,6 @@ struct Writer<'a> {
     files: Vec<Entry>,
     blob: Vec<u8>,
     materials: Vec<Value>,
-    grounds: Vec<String>,
 }
 
 impl Writer<'_> {
@@ -161,10 +189,7 @@ impl Writer<'_> {
         if let Some(atlas) = channels.terrain {
             material["layers"] = json!(atlas);
             material["lookup"] = json!(channels.mask);
-            if let Some(name) = shader.terrain() {
-                material["ground"] = json!(self.textures.stem(name));
-                if !self.grounds.iter().any(|known| known == name) { self.grounds.push(name.to_owned()); }
-            }
+            material["ground"] = json!(shader.terrain());
         } else if let Some(overlay) = channels.overlay.filter(|_| !decal) {
             material["layers"] = json!(overlay);
             material["uv2"] = json!(channels.second_uv);
@@ -222,16 +247,15 @@ impl Writer<'_> {
     }
 }
 
-/// A model without its textures' pixels, and the terrain pictures it shows.
+/// A model without its textures' pixels.
 pub struct Package {
     pub file: Vec<u8>,
-    pub grounds: Vec<String>,
     pub textures: Vec<Entry>,
 }
 
 /// A model for the editor; `None` when nothing of it is drawn.
 pub fn encode(name: &str, drawables: &[(String, Drawable)], textures: &Textures) -> Option<Package> {
-    let mut writer = Writer { textures, files: Vec::new(), blob: Vec::new(), materials: Vec::new(), grounds: Vec::new() };
+    let mut writer = Writer { textures, files: Vec::new(), blob: Vec::new(), materials: Vec::new() };
     let mut parts = Vec::new();
     for (part, drawable) in drawables {
         let shown = |shader: &Shader| shader.base_texture().is_some_and(|t| textures.get(t).is_some());
@@ -272,7 +296,7 @@ pub fn encode(name: &str, drawables: &[(String, Drawable)], textures: &Textures)
         "textures": writer.files.iter().map(|e| &e.file).collect::<Vec<_>>(),
     }));
     file.extend(&writer.blob);
-    Some(Package { file, grounds: writer.grounds, textures: writer.files })
+    Some(Package { file, textures: writer.files })
 }
 
 /// What a model file starts with, up to its buffers.
@@ -370,8 +394,7 @@ mod tests {
 
     #[test]
     fn a_model_is_one_file_with_aligned_buffers() {
-        let folder = std::env::temp_dir().join(format!("mapper-package-{}", std::process::id()));
-        let textures = Textures::new(&folder, folder.join("textures"), 1024).unwrap();
+        let textures = Textures::new(Path::new("nowhere"), Place::Memory(Arc::new(Memory::new(1000))), 1024);
         let mesh = Mesh {
             positions: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 3.0, 1.0]], normals: vec![[0.0, 0.0, 1.0]; 3],
             uvs: vec![[0.5, 0.25]; 3], indices: vec![0, 1, 2], ..Mesh::default()
@@ -386,6 +409,5 @@ mod tests {
         assert_eq!((index % 16, &file[16 + length + index..][..6]), (0, &[0u8, 0, 2, 0, 1, 0][..]), "faces turned around");
         assert_eq!(surface["vertex"][1], json!(3 * 20));
         assert_eq!(head["parts"][0]["faces"][1], json!(36));
-        let _ = fs::remove_dir_all(folder);
     }
 }

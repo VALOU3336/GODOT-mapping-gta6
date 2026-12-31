@@ -2,7 +2,7 @@
 
 **GTA6 Mapper · VODKA d’origine · Mode Histoire**
 
-Pour créer un mapping, télécharge **GTA6 Mapper pour Windows**. Si tu as seulement reçu un mapping, télécharge le **Kit Props Custom pour VODKA**. Le ZIP du kit contient le guide, les scripts et les outils à utiliser avec ta propre installation de VODKA. [Téléchargements 3.6.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.6.0)
+Pour créer un mapping, télécharge **GTA6 Mapper pour Windows**. Si tu as seulement reçu un mapping, télécharge le **Kit Props Custom pour VODKA**. Le ZIP du kit contient le guide, les scripts et les outils à utiliser avec ta propre installation de VODKA. [Téléchargements 3.6.1](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.6.1)
 
 ## Sur le PC qui crée le mapping
 
@@ -66,7 +66,7 @@ Depuis la version 3.4.0, `stream/stock/` peut contenir des copies modifiées de 
 
 - **VODKA** · Repère le fichier `vodka.exe` de ton installation. Le kit accepte les versions officielles **0.5.5** et **0.7.6** pour les props en streaming. La [0.9.1](28_VODKA_091.md) dispose d’un profil dédié pour les props personnalisés. Les façades en streaming et les parcelles vidées demandent la **0.5.5**. Les anciens exports RPF utilisent la **0.5.5** ou la **0.7.0**. Teste le mode Histoire une fois, puis ferme le jeu.
 - **Jeu** · Repère le dossier de ton jeu **Xbox Series 1.0.2.1** qui contient `game_scarlett_master.exe` et `levels.rpf`.
-- **Kit** · Place le dossier `Kit-Props-Custom-VODKA` complet où tu veux, par exemple dans `D:\GTA6Mapper`. Le kit suffit pour jouer à un mapping déjà exporté. Pour un export avec `stream/`, utilise la version du kit qui contient `bin/stream/`. Décompresse le ZIP du kit en entier pour conserver le guide et tous les outils. [Télécharger le ZIP du kit 3.6.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.6.0/Kit-Props-Custom-VODKA-3.6.0.zip)
+- **Kit** · Place le dossier `Kit-Props-Custom-VODKA` complet où tu veux, par exemple dans `D:\GTA6Mapper`. Le kit suffit pour jouer à un mapping déjà exporté. Pour un export avec `stream/`, utilise la version du kit qui contient `bin/stream/`. Décompresse le ZIP du kit en entier pour conserver le guide et tous les outils. [Télécharger le ZIP du kit 3.6.1](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.6.1/Kit-Props-Custom-VODKA-3.6.1.zip)
 
 ### 2. Lance le mapping reçu
 

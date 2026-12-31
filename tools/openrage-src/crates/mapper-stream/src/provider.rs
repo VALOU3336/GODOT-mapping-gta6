@@ -1,22 +1,28 @@
 //! The detail around the editor's camera. The editor writes `request.json`; the answer is
-//! `selection.json`, what stands there, and `snapshot.json`, which of it is ready to load.
-//! Once the view is complete the next streets are prepared, so that they are there on arrival.
+//! `selection.json`, what stands there, and `snapshot.json`, which of it is ready to load. The
+//! models themselves it takes from memory, over the line `provider.json` tells about.
+//! While the camera moves, the streets it is heading for are prepared too.
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use openrage_app::gta6::world::Lod;
 use openrage_app::gta6_world::instances::InstanceIndex;
+use rage_formats::drawable::terrain_atlas_layers;
+use rayon::prelude::*;
 use serde_json::{Value, json};
 
 use crate::atomic;
+use crate::line::Line;
+use crate::memory::Memory;
 use crate::selection::{Eye, World};
-use crate::store::{SIDE, Store};
+use crate::store::{SIDE, Store, file_of};
 
 /// Snapshots follow each other no faster than the editor reads them.
 const PUBLISH: Duration = Duration::from_millis(40);
@@ -24,30 +30,65 @@ const PUBLISH: Duration = Duration::from_millis(40);
 const PUBLISH_AHEAD: Duration = Duration::from_millis(250);
 /// Map files or sectors read at a time between two looks at the camera.
 const STEP: usize = 32;
-/// Most models prepared around a view.
-const MAX_AHEAD: usize = 700;
+/// Most models prepared ahead of a moving camera: all that surrounds each view would be
+/// gigabytes a minute read from the game, most of it never shown.
+const MAX_AHEAD: usize = 120;
+/// Memory for the models the editor has not taken yet and the textures it may ask for again,
+/// and what stays of it once the camera rests.
+const MEMORY: u64 = 384 << 20;
+const REST: u64 = 64 << 20;
+/// Models waiting for the editor at most: beyond that, preparing more pauses.
+const WAITING: usize = 256;
+/// The models opened from the library stay in a folder of at most this size.
+const PROPS: u64 = 512 << 20;
+/// Without a line to the editor every model goes through the folder.
+const FOLDER: u64 = 3 << 30;
+
+/// Where models go: those of the library to a folder, those of the view to memory. The grounds
+/// projects paint with are pictures in a folder of their own.
+#[derive(Clone, Copy)]
+struct Stores<'a> {
+    grounds: &'a Path,
+    props: &'a Store,
+    view: &'a Store,
+    memory: &'a Memory,
+}
+
+impl Stores<'_> {
+    /// Gives the editor a moment to take what is ready.
+    fn pause(&self) {
+        let start = Instant::now();
+        while self.memory.count(|name| name.ends_with(".model")) >= WAITING && start.elapsed() < Duration::from_secs(1) {
+            thread::sleep(Duration::from_millis(3));
+        }
+    }
+}
 
 #[derive(Default)]
 struct Tasks {
-    /// The library's, the view's and the surroundings' models, in the order they are wanted.
+    /// The library's models, the view's and those ahead of it, in the order they are wanted.
     asked: VecDeque<u32>,
     seen: VecDeque<u32>,
     ahead: VecDeque<u32>,
+    /// Grounds in sight, one of which may be a picture a project has lost.
     grounds: VecDeque<String>,
-    shown: VecDeque<Vec<u32>>,
-    busy: HashSet<u32>,
+    lost: Arc<HashSet<String>>,
+    busy: HashSet<Task>,
     done: Vec<(u32, bool)>,
     stop: bool,
 }
 
-enum Task { Model(u32), Shown(Vec<u32>), Ground(String) }
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Task { Prop(u32), Model(u32), Ground(String) }
 
 impl Tasks {
     fn next(&mut self) -> Option<Task> {
-        while let Some(model) = self.asked.pop_front().or_else(|| self.seen.pop_front()).or_else(|| self.ahead.pop_front()) {
-            if self.busy.insert(model) { return Some(Task::Model(model)); }
+        while let Some(task) = self.asked.pop_front().map(Task::Prop)
+            .or_else(|| self.seen.pop_front().or_else(|| self.ahead.pop_front()).map(Task::Model))
+        {
+            if self.busy.insert(task.clone()) { return Some(task); }
         }
-        self.shown.pop_front().map(Task::Shown).or_else(|| self.grounds.pop_front().map(Task::Ground))
+        self.grounds.pop_front().map(Task::Ground)
     }
 }
 
@@ -64,7 +105,7 @@ impl Queue {
         self.work.notify_all();
     }
 
-    fn work(&self, lod: &Lod, store: &Store) {
+    fn work(&self, lod: &Lod, stores: Stores) {
         loop {
             let mut tasks = self.lock();
             let task = loop {
@@ -72,18 +113,23 @@ impl Queue {
                 if let Some(task) = tasks.next() { break task; }
                 tasks = self.work.wait(tasks).unwrap_or_else(|e| e.into_inner());
             };
+            let lost = Arc::clone(&tasks.lost);
             drop(tasks);
             match task {
                 Task::Model(model) => {
-                    let found = store.prepare(lod, model);
+                    stores.pause();
+                    let readable = stores.view.prepare(lod, model);
                     let mut tasks = self.lock();
-                    tasks.busy.remove(&model);
-                    tasks.done.push((model, found.is_some()));
-                    tasks.grounds.extend(found.unwrap_or_default());
+                    tasks.busy.remove(&task);
+                    tasks.done.push((model, readable));
                     self.news.notify_one();
                 }
-                Task::Shown(models) => store.touch(&models),
-                Task::Ground(name) => { store.ground(&name); }
+                Task::Prop(model) => {
+                    stores.props.prepare(lod, model);
+                    if stores.props.full() { stores.props.make_room(&HashSet::from([model])); }
+                    self.lock().busy.remove(&task);
+                }
+                Task::Ground(name) => { stores.view.ground(&name, stores.grounds, |digest| lost.contains(digest)); }
             }
         }
     }
@@ -117,7 +163,7 @@ impl Request {
         })
     }
 
-    /// The surroundings to prepare: around the way the camera takes, and how far.
+    /// The surroundings whose map is read: around the way the camera takes, and how far.
     fn surroundings(&self) -> (Eye, f32) {
         let next = self.ahead.unwrap_or(self.eye);
         let middle = std::array::from_fn(|i| (self.eye[i] + next[i]) / 2.0);
@@ -137,6 +183,8 @@ struct View {
     changed: bool,
     /// The editor knows that everything in it is ready.
     complete: bool,
+    /// Nothing of it is expected to be asked for any more.
+    rested: bool,
 }
 
 /// How far the surroundings of a view are looked at.
@@ -144,13 +192,16 @@ enum Scout { Files(Vec<u32>), Sectors(Vec<u32>), Choose, Rest }
 
 struct Service<'a> {
     out: &'a Path,
-    store: &'a Store,
+    stores: Stores<'a>,
+    line: &'a Line,
     queue: &'a Queue,
     world: World<'a>,
     index: Receiver<Result<InstanceIndex>>,
     indexing: bool,
     last_request: Vec<u8>,
     last_library: Vec<u8>,
+    /// The grounds looked at for the pictures lost.
+    looked: HashSet<String>,
     ready: HashSet<u32>,
     unreadable: HashSet<u32>,
     view: Option<View>,
@@ -182,7 +233,11 @@ impl Service<'_> {
                 match found {
                     Ok(index) => self.world.instances = Some(index),
                     // The rest of the detail does not need it.
-                    Err(error) => atomic(&self.out.join("provider.json"), &json!({"state": "ready", "version": 7, "instances": format!("{error:#}")}))?,
+                    Err(error) => {
+                        let mut address = self.line.address();
+                        address["instances"] = json!(format!("{error:#}"));
+                        atomic(&self.out.join("provider.json"), &address)?;
+                    }
                 }
                 if let Some((request, revision)) = self.view.as_ref().map(|view| (view.request.clone(), view.revision + 1)) {
                     self.answer(request, revision)?;
@@ -197,9 +252,13 @@ impl Service<'_> {
                 if readable { self.ready.insert(model); } else { self.unreadable.insert(model); }
             }
             if let Some(view) = &mut self.view { view.changed |= news; }
-            if news && self.store.full() { self.make_room(); }
+            if news && self.stores.view.full() { self.make_room(); }
             let complete = self.publish()?;
             if complete && !news { self.look_around(); }
+            if let Some(view) = &mut self.view && view.complete && !view.rested && view.started.elapsed() > Duration::from_secs(10) {
+                view.rested = true;
+                self.stores.memory.shrink(REST);
+            }
         }
         Ok(())
     }
@@ -207,7 +266,7 @@ impl Service<'_> {
     /// Keeps the folder of prepared models within its size, without what is on screen or next to it.
     fn make_room(&mut self) {
         let keep: HashSet<u32> = self.view.iter().flat_map(|view| view.models.iter().chain(&view.around)).copied().collect();
-        for model in self.store.make_room(&keep) { self.ready.remove(&model); }
+        for model in self.stores.view.make_room(&keep) { self.ready.remove(&model); }
     }
 
     fn fresh_request(&mut self) -> Option<Request> {
@@ -217,21 +276,37 @@ impl Service<'_> {
         Some(request)
     }
 
-    /// Models the editor's library asks for by name: they come before everything else.
+    /// Models the editor's library asks for by name, which come before everything else, and the
+    /// digests of the grounds someone wants to paint with.
     fn library(&mut self) -> Result<()> {
         let Some(data) = fs::read(self.out.join("library.json")).ok().filter(|data| *data != self.last_library) else { return Ok(()) };
         let Ok(value) = serde_json::from_slice::<Value>(&data) else { return Ok(()) };
         self.last_library = data;
         let names: Vec<&str> = value["models"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         let known: Vec<(&str, Option<u32>)> = names.iter().map(|name| (*name, self.lod.model_named(name))).collect();
-        self.queue.give(|tasks| {
-            for model in known.iter().filter_map(|(_, model)| *model).rev() {
-                if !self.store.has(model) { tasks.asked.push_front(model); }
-            }
-        });
+        let (there, missing): (Vec<u32>, Vec<u32>) = known.iter().filter_map(|(_, model)| *model).partition(|model| self.stores.props.has(*model));
+        self.queue.give(|tasks| missing.into_iter().rev().for_each(|model| tasks.asked.push_front(model)));
+        self.stores.props.touch(&there);
+        // Someone waits for these, with the picture of each to pack.
+        let stores = self.stores;
+        let grounds: serde_json::Map<String, Value> = grounds_of(&value["grounds"]).into_par_iter()
+            .map(|name| (name.to_owned(), json!(stores.view.ground(name, stores.grounds, |_| true)))).collect::<Vec<_>>().into_iter().collect();
+        self.seek(&value["sought"]);
         let hashes: serde_json::Map<String, Value> = known.into_iter()
             .map(|(name, model)| (name.to_owned(), model.map_or(Value::Null, |model| json!(format!("{model:08x}"))))).collect();
-        atomic(&self.out.join("library-models.json"), &json!({"seq": value["seq"], "models": hashes}))
+        atomic(&self.out.join("library-models.json"), &json!({"seq": value["seq"], "models": hashes, "grounds": grounds}))
+    }
+
+    /// Pictures of grounds a project has lost: they are written again when they are among those in sight.
+    fn seek(&mut self, sought: &Value) {
+        let lost: HashSet<String> = sought["digests"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
+        let queue = self.queue;
+        if *queue.lock().lost != lost {
+            self.looked.clear();
+            queue.give(|tasks| tasks.lost = Arc::new(lost));
+        }
+        let new: Vec<String> = grounds_of(&sought["grounds"]).into_iter().map(str::to_owned).filter(|name| self.looked.insert(name.clone())).collect();
+        queue.give(|tasks| tasks.grounds.extend(new));
     }
 
     /// The models of a list that are still to prepare, in its order.
@@ -239,7 +314,7 @@ impl Service<'_> {
         let mut pending = Vec::new();
         for model in models {
             if self.ready.contains(model) || self.unreadable.contains(model) { continue; }
-            if self.store.has(*model) { self.ready.insert(*model); } else { pending.push(*model); }
+            if self.stores.view.has(*model) { self.ready.insert(*model); } else { pending.push(*model); }
         }
         pending
     }
@@ -252,6 +327,9 @@ impl Service<'_> {
         shown.truncate(request.maximum);
         let models: Vec<u32> = shown.iter().map(|entry| entry.model).collect();
         let pending = self.missing(&models);
+        // What the last view prepared ahead may come into sight with the next one. The rest was passed by.
+        let wanted: HashSet<String> = self.view.iter().flat_map(|view| &view.around).chain(&models).map(|model| file_of(*model)).collect();
+        self.stores.memory.keep(|name| !name.ends_with(".model") || wanted.contains(name));
         self.queue.give(|tasks| {
             tasks.ahead.clear();
             tasks.seen = pending.into();
@@ -264,7 +342,7 @@ impl Service<'_> {
         self.world.forget(middle, far + 96.0);
         self.scout = Scout::Files(self.world.missing_files(middle, far));
         self.view = Some(View {
-            request, revision, models, around: Vec::new(), started, selection_ms: started.elapsed().as_millis(), published: None, changed: true, complete: false,
+            request, revision, models, around: Vec::new(), started, selection_ms: started.elapsed().as_millis(), published: None, changed: true, complete: false, rested: false,
         });
         self.publish()?;
         Ok(())
@@ -291,7 +369,8 @@ impl Service<'_> {
         Ok(remaining == 0)
     }
 
-    /// Prepares the surroundings of a complete view, a step at a time: the camera may move on.
+    /// Looks at the surroundings of a complete view, a step at a time: the camera may move on.
+    /// Models are prepared only where it is heading.
     fn look_around(&mut self) {
         let Some(request) = self.view.as_ref().map(|view| view.request.clone()) else { return };
         let (middle, far) = request.surroundings();
@@ -309,17 +388,13 @@ impl Service<'_> {
             Scout::Choose => {
                 let Some(view) = &mut self.view else { return };
                 let seen: HashSet<u32> = view.models.iter().copied().collect();
-                let around: Vec<u32> = self.world.around(middle, far, &self.unreadable).into_iter()
-                    .map(|entry| entry.model).filter(|model| !seen.contains(model)).take(MAX_AHEAD).collect();
-                let shown = view.models.clone();
+                let next = request.ahead.map(|next| self.world.around(next, request.radius, &self.unreadable)).unwrap_or_default();
+                let around: Vec<u32> = next.into_iter().map(|entry| entry.model).filter(|model| !seen.contains(model)).take(MAX_AHEAD).collect();
                 view.around = around;
                 view.changed = true;
                 let around = view.around.clone();
                 let pending = self.missing(&around);
-                self.queue.give(|tasks| {
-                    tasks.ahead = pending.into();
-                    tasks.shown.push_back(shown);
-                });
+                self.queue.give(|tasks| tasks.ahead = pending.into());
                 Scout::Rest
             }
             Scout::Rest => Scout::Rest,
@@ -327,26 +402,51 @@ impl Service<'_> {
     }
 }
 
-pub fn run(game: &Path, out: &Path, owned: bool) -> Result<()> {
+/// The names of terrain pictures in a list.
+fn grounds_of(list: &Value) -> Vec<&str> {
+    list.as_array().into_iter().flatten().filter_map(Value::as_str).filter(|name| terrain_atlas_layers(name).is_some()).collect()
+}
+
+/// Ends the threads that wait for something to do, whatever ends the service.
+struct End<'a>(&'a Queue, &'a Line);
+
+impl Drop for End<'_> {
+    fn drop(&mut self) {
+        self.0.give(|tasks| tasks.stop = true);
+        self.1.closing.store(true, Ordering::Relaxed);
+    }
+}
+
+pub fn run(game: &Path, out: &Path, owned: bool, by_files: bool) -> Result<()> {
     let live = out.parent().context("cache parent required")?;
     let lod = Lod::open(game, &|_, _, _| {})?;
-    let store = Store::new(game, live.join("models-v4"), Some(live.join("models-v3/textures")), SIDE)?;
-    let queue = Queue::default();
+    let memory = Arc::new(Memory::new(MEMORY));
+    let props = Store::in_folder(game, live.join("models-v4"), SIDE, if by_files { FOLDER } else { PROPS })?;
+    let passing = Store::in_memory(game, SIDE, &memory);
+    let grounds = live.join("models-v3/textures");
+    let stores = Stores { grounds: &grounds, props: &props, view: if by_files { &props } else { &passing }, memory: &memory };
+    let (queue, line) = (Queue::default(), Line::new());
+    let answer = |name: &str| passing.hand_over(&lod, name);
     // The first time this reads every map file of the game: the rest of the detail must not wait for it.
     let (sender, index) = mpsc::channel();
     let (home, file): (PathBuf, PathBuf) = (game.to_owned(), live.join("instance-index-v2.json"));
-    thread::spawn(move || sender.send(InstanceIndex::open(&home, &file)));
-    atomic(&out.join("provider.json"), &json!({"state": "ready", "version": 7}))?;
+    let quiet = crate::quiet_threads()?;
+    thread::spawn(move || sender.send(quiet.install(|| InstanceIndex::open(&home, &file))));
+    atomic(&out.join("provider.json"), &line.address())?;
     thread::scope(|scope| {
-        for _ in 0..crate::workers() { scope.spawn(|| queue.work(&lod, &store)); }
-        scope.spawn(|| store.warm());
-        scope.spawn(|| store.count());
+        let _end = End(&queue, &line);
+        line.serve(scope, &answer);
+        for _ in 0..crate::workers() { scope.spawn(|| queue.work(&lod, stores)); }
+        scope.spawn(|| stores.view.warm());
+        // Earlier versions left gigabytes there.
+        scope.spawn(|| {
+            props.count();
+            if props.full() { props.make_room(&HashSet::new()); }
+        });
         let mut service = Service {
-            out, store: &store, queue: &queue, world: World::new(&lod), index, indexing: true, last_request: Vec::new(),
-            last_library: Vec::new(), ready: HashSet::new(), unreadable: HashSet::new(), view: None, scout: Scout::Rest, lod: &lod,
+            out, stores, line: &line, queue: &queue, world: World::new(&lod), index, indexing: true,
+            last_request: Vec::new(), last_library: Vec::new(), looked: HashSet::new(), ready: HashSet::new(), unreadable: HashSet::new(), view: None, scout: Scout::Rest, lod: &lod,
         };
-        let served = service.run(owned);
-        queue.give(|tasks| tasks.stop = true);
-        served
+        service.run(owned)
     })
 }
