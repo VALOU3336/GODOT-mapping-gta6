@@ -9,7 +9,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 KIT = "Kit-Props-Custom-VODKA/"
 DEV_LOADER = "CC5F27A0374375ED8FC7B449483FFFD449BC267B4F23A9E9A430274620DBB43E"
-VERSION = "3.5.0"
+VERSION = "3.5.1"
 
 def sha(blob):
     return hashlib.sha256(blob).hexdigest().upper()

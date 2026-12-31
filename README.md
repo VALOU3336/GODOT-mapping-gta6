@@ -1,17 +1,17 @@
-# GTA 6 Mapper 3.5.0
+# GTA 6 Mapper 3.5.1
 
 Éditeur Godot pour placer des objets, importer des GLB et exporter un mapping GTA VI. Interface en français et en anglais, pour Windows x64.
 
-## [Télécharger la version 3.5.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.5.0)
+## [Télécharger la version 3.5.1](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.5.1)
 
 | Objectif | Téléchargement |
 | --- | --- |
-| Ouvrir directement l’éditeur | [EXE autonome](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.0/GTA.6.Mapper.exe) |
-| Installer l’éditeur compilé, le PCK et tous les outils dans un dossier | [ZIP Windows](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.0/GTA6-Mapper-Windows-3.5.0.zip) |
-| Jouer à un mapping déjà exporté | [Kit VODKA](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.0/Kit-Props-Custom-VODKA-3.5.0.zip) |
-| Modifier et recompiler le Mapper | [Code source](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.0/GTA6-Mapper-Source-3.5.0.zip) |
+| Ouvrir directement l’éditeur | [EXE autonome](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.1/GTA.6.Mapper.exe) |
+| Installer l’éditeur compilé, le PCK et tous les outils dans un dossier | [ZIP Windows](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.1/GTA6-Mapper-Windows-3.5.1.zip) |
+| Jouer à un mapping déjà exporté | [Kit VODKA](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.1/Kit-Props-Custom-VODKA-3.5.1.zip) |
+| Modifier et recompiler le Mapper | [Code source](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.1/GTA6-Mapper-Source-3.5.1.zip) |
 
-Les deux éditions incluent le kit. Vérifie les fichiers non signés avec [SHA256SUMS.txt](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.0/SHA256SUMS.txt). Pour le ZIP, décompresse le dossier entier et ouvre **Lancer le Mapper.bat**. Pour l’EXE autonome, **Accueil → Ouvrir les fichiers du Mapper** ouvre le dossier de travail. [Guide portable et compilation](docs/27_PORTABLE.md).
+Les deux éditions incluent le kit. Vérifie les fichiers non signés avec [SHA256SUMS.txt](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.1/SHA256SUMS.txt). Pour le ZIP, décompresse le dossier entier et ouvre **Lancer le Mapper.bat**. Pour l’EXE autonome, **Accueil → Ouvrir les fichiers du Mapper** ouvre le dossier de travail. [Guide portable et compilation](docs/27_PORTABLE.md).
 
 Le [profil VODKA 0.9.1](docs/28_VODKA_091.md) prend en charge les paquets de props en streaming testés avec le jeu Xbox Series 1.0.2.1. Il reprend les réglages graphiques et sépare les sauvegardes. Le jeu et le port sont à fournir localement. Les remplacements de façades en streaming utilisent toujours la 0.5.5.
 
@@ -97,7 +97,7 @@ Cette section sert à afficher la carte dans GTA6 Mapper pour éditer un projet.
 
 Une installation fraîche affiche **Carte non préparée** et quelques aperçus locaux tant que le fond et les modèles n’ont pas été générés. Les journaux de jeu concernent les tests en mode Histoire.
 
-Avec le ZIP Windows 3.5.0, décompresse l’archive dans un dossier où tu peux écrire et ouvre **Lancer le Mapper.bat**. Sur l’accueil, dans **Avant de commencer**, choisis le dossier de ton jeu Xbox Series 1.0.2.1, celui qui contient `levels.rpf`, puis clique sur **Préparer** à côté de **Carte de Vice City**. Le ZIP contient OpenRAGE et Python, utilisés pour générer le fond et ses secteurs en local. Au premier lancement, prévois quelques Gio libres ainsi que le temps de construire l’index. Attends **Préparation de la carte terminée** avant de fermer le Mapper.
+Avec le ZIP Windows 3.5.1, décompresse l’archive dans un dossier où tu peux écrire et ouvre **Lancer le Mapper.bat**. Sur l’accueil, dans **Avant de commencer**, choisis le dossier de ton jeu Xbox Series 1.0.2.1, celui qui contient `levels.rpf`, puis clique sur **Préparer** à côté de **Carte de Vice City**. Le ZIP contient OpenRAGE et Python, utilisés pour générer le fond et ses secteurs en local. Au premier lancement, prévois quelques Gio libres ainsi que le temps de construire l’index. Attends **Préparation de la carte terminée** avant de fermer le Mapper.
 
 Les prérequis et commandes ci-dessous servent à préparer le fond depuis une copie des sources.
 

@@ -2,7 +2,7 @@
 
 **GTA6 Mapper · VODKA d’origine · Mode Histoire**
 
-Pour créer un mapping, télécharge **GTA6 Mapper pour Windows**. Si tu as seulement reçu un mapping, télécharge le **Kit Props Custom pour VODKA**. Le ZIP du kit contient le guide, les scripts et les outils à utiliser avec ta propre installation de VODKA. [Téléchargements 3.5.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.5.0)
+Pour créer un mapping, télécharge **GTA6 Mapper pour Windows**. Si tu as seulement reçu un mapping, télécharge le **Kit Props Custom pour VODKA**. Le ZIP du kit contient le guide, les scripts et les outils à utiliser avec ta propre installation de VODKA. [Téléchargements 3.5.1](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.5.1)
 
 ## Sur le PC qui crée le mapping
 
@@ -32,6 +32,8 @@ Le Mapper calcule les volumes de collision à partir des faces rendues. Pour les
 Après avoir déplacé des props, réexporte dans le même dossier parent. Le Mapper peut réutiliser les ressources du dernier export si leurs empreintes, les fichiers de jeu et les outils de conversion correspondent. Il réécrit les placements et vérifie le nouveau paquet avant publication.
 
 Les volumes générés sont des boîtes. Un GLB qui contient toute l’enveloppe d’une maison peut donc avoir une porte ou une fenêtre bouchée. Décoche **Collision en jeu** sur cette enveloppe et ajoute des murs simples, un par pan, avec le passage libre.
+
+Depuis la version 3.5.1, la caméra s’arrête sur les volumes pleins : murs, sols, plafonds et colonnes. Avant, ils gardaient le matériau de collision d’un cadre de portail, que la caméra traverse. Elle passe encore à travers les garde-corps bas, d’au plus 25 cm d’épaisseur et de 30 cm à 1,35 m de haut. Réexporte tes anciens mappings pour en profiter.
 
 Depuis la version 3.4.0, un prop personnalisé n’affiche plus que ta texture. Avant, il gardait aussi la salissure et le relief d’un modèle du jeu, visibles sous forme de traits noirs. Réexporte tes anciens mappings pour en profiter.
 
@@ -64,7 +66,7 @@ Depuis la version 3.4.0, `stream/stock/` peut contenir des copies modifiées de 
 
 - **VODKA** · Repère le fichier `vodka.exe` de ton installation. Le kit accepte les versions officielles **0.5.5** et **0.7.6** pour les props en streaming. La [0.9.1](28_VODKA_091.md) dispose d’un profil dédié pour les props personnalisés. Les façades en streaming et les parcelles vidées demandent la **0.5.5**. Les anciens exports RPF utilisent la **0.5.5** ou la **0.7.0**. Teste le mode Histoire une fois, puis ferme le jeu.
 - **Jeu** · Repère le dossier de ton jeu **Xbox Series 1.0.2.1** qui contient `game_scarlett_master.exe` et `levels.rpf`.
-- **Kit** · Place le dossier `Kit-Props-Custom-VODKA` complet où tu veux, par exemple dans `D:\GTA6Mapper`. Le kit suffit pour jouer à un mapping déjà exporté. Pour un export avec `stream/`, utilise la version du kit qui contient `bin/stream/`. Décompresse le ZIP du kit en entier pour conserver le guide et tous les outils. [Télécharger le ZIP du kit 3.5.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.0/Kit-Props-Custom-VODKA-3.5.0.zip)
+- **Kit** · Place le dossier `Kit-Props-Custom-VODKA` complet où tu veux, par exemple dans `D:\GTA6Mapper`. Le kit suffit pour jouer à un mapping déjà exporté. Pour un export avec `stream/`, utilise la version du kit qui contient `bin/stream/`. Décompresse le ZIP du kit en entier pour conserver le guide et tous les outils. [Télécharger le ZIP du kit 3.5.1](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.1/Kit-Props-Custom-VODKA-3.5.1.zip)
 
 ### 2. Lance le mapping reçu
 

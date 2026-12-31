@@ -223,6 +223,22 @@ pub(super) fn apply_stream_collision_rows(sections: &mut Rpf9Sections, volumes: 
     apply_collision_rows_with(sections, volumes, true, true)
 }
 
+/// Material options a gate frame carries and a wall of the game does not: the camera passes, and
+/// shots go through with an effect. Measured over the whole game, where solid props have neither.
+const SEEN_THROUGH: u64 = 0xc000_0000;
+
+/// Whether a box is a low, thin guard: the camera may pass it, as it does the railings of the game,
+/// rather than jump each time one comes between it and the player.
+fn low_guard(low: [f32; 3], high: [f32; 3]) -> bool {
+    let [x, y, height]: [f32; 3] = std::array::from_fn(|axis| high[axis] - low[axis]);
+    x.min(y) <= 0.25 && (0.3..=1.35).contains(&height)
+}
+
+/// The material of a box filling `low..high`, made from the one its donor carries.
+fn box_material(donor: u64, low: [f32; 3], high: [f32; 3]) -> u64 {
+    if low_guard(low, high) { donor } else { donor & !SEEN_THROUGH }
+}
+
 fn apply_collision_rows_with(sections: &mut Rpf9Sections, volumes: &Path, solid_filter: bool, grow: bool) -> Result<()> {
     if fs::metadata(volumes)?.len() > 4096 {
         return Err("Fichier de collisions trop grand".into());
@@ -268,6 +284,8 @@ fn apply_collision_rows_with(sections: &mut Rpf9Sections, volumes: &Path, solid_
         if solid_filter {
             if child.flags.is_none() { return Err("Le volume ne fournit pas de filtre de collision remplaçable".into()); }
             child.flags = Some(SOLID_FLAGS);
+            let donor = child.material_id.ok_or("Le volume ne fournit pas de matériau de collision")?;
+            child.material_id = Some(box_material(donor, low, high));
         }
     }
     fit_composite_box(&mut edited)?;
@@ -278,6 +296,9 @@ fn apply_collision_rows_with(sections: &mut Rpf9Sections, volumes: &Path, solid_
     }
     if solid_filter && back.children.iter().any(|child| child.flags != Some(SOLID_FLAGS)) {
         return Err("Le filtre de collision diffère après relecture".into());
+    }
+    if back.children.iter().zip(&edited.children).any(|(a, b)| a.material_id != b.material_id) {
+        return Err("Le matériau de collision diffère après relecture".into());
     }
     println!("{} volumes de collision relus", rows.len());
     Ok(())
@@ -335,4 +356,36 @@ pub(super) fn export_box(source: &Path, exe: &Path, converted: &Path, out: &Path
     patch.body = [sections.virtual_section, sections.physical].concat();
     let plan = plan_patch(&mut original, &keys, &patch)?;
     tequesta_export::write_compact(&mut original, &keys, &[plan], &[patch], out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{box_material, SEEN_THROUGH};
+
+    /// What the boxes of prop_am_gate_res_06a_frame carry; a wall of the game carries 0x7646.
+    const GATE: u64 = 0xc000_7646;
+
+    #[test]
+    fn the_camera_stops_at_walls_floors_and_columns() {
+        for (low, high) in [
+            ([0.0, 0.0, 0.0], [6.0, 0.16, 4.2]),
+            ([0.0, 0.0, -0.3], [8.0, 5.0, 0.0]),
+            ([-0.2, -0.2, 0.0], [0.2, 0.2, 3.3]),
+            ([0.0, 0.0, 0.0], [3.2, 0.28, 0.175]),
+        ] {
+            assert_eq!(box_material(GATE, low, high), 0x7646, "{low:?} {high:?}");
+        }
+    }
+
+    #[test]
+    fn the_camera_still_passes_a_low_railing() {
+        assert_eq!(box_material(GATE, [0.0, 0.0, 0.0], [4.0, 0.1, 0.95]), GATE);
+        assert_eq!(box_material(GATE, [0.0, 0.0, 4.2], [0.08, 6.0, 5.2]), GATE);
+    }
+
+    #[test]
+    fn only_the_two_options_leave_the_material() {
+        let donor = 0x0010_0000_4400_6e3a | SEEN_THROUGH;
+        assert_eq!(box_material(donor, [0.0; 3], [1.0; 3]), 0x0010_0000_0400_6e3a);
+    }
 }
