@@ -6,6 +6,8 @@ license = "GPL-3.0-only"
 
 [dependencies]
 openrage-app = { path = "../openrage-app" }
+rage-formats.workspace = true
+rage-rpf.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
 rayon.workspace = true

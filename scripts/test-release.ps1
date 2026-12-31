@@ -7,8 +7,8 @@ $Artifacts = (Resolve-Path -LiteralPath $Artifacts).Path
 $Stage = [IO.Directory]::CreateDirectory($Stage).FullName
 $app = Join-Path $Stage 'Windows'
 $kit = Join-Path $Stage 'Kit'
-[IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $Artifacts 'GTA6-Mapper-Windows-3.5.1.zip'),$app)
-[IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $Artifacts 'Kit-Props-Custom-VODKA-3.5.1.zip'),$kit)
+[IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $Artifacts 'GTA6-Mapper-Windows-3.6.0.zip'),$app)
+[IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $Artifacts 'Kit-Props-Custom-VODKA-3.6.0.zip'),$kit)
 
 foreach ($base in @($app,$kit)) {
     $package = Join-Path $base 'Kit-Props-Custom-VODKA'

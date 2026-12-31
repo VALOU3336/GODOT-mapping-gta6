@@ -1,5 +1,6 @@
 """Local mapper assets. No dependencies; game files are read only."""
 import json, os, struct, pathlib, sys, subprocess, re, shutil, tempfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 def ui(french, english):
     return english if os.environ.get('GTA6_MAPPER_LANG') == 'en' else french
@@ -142,6 +143,30 @@ def find_drawables(game, pattern, names):
             yield path.stem.lower(), entry
 
 
+def drawables_file(game):
+    """Where the archive entries found in this installation are kept, so that a model is searched for once."""
+    levels = pathlib.Path(game) / 'levels.rpf'
+    stat = levels.stat()
+    key = jenkins_hash(f'{levels.resolve()}|{stat.st_size}|{stat.st_mtime_ns}'.lower().encode())
+    return CACHE / 'catalogue' / f'drawables-{key:08x}.json'
+
+
+def known_drawables(game):
+    try:
+        known = json.loads(drawables_file(game).read_text(encoding='utf-8'))
+        return known if isinstance(known, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def remember_drawables(game, found):
+    target = drawables_file(game)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_suffix(f'.{os.getpid()}.tmp')
+    temporary.write_text(json.dumps({**known_drawables(game), **found}), encoding='utf-8')
+    temporary.replace(target)
+
+
 def prepare_model(name,game):
     if not re.fullmatch(r'[A-Za-z0-9_+.-]+', name) or name in ('.', '..'):
         raise ValueError(ui('Nom de modèle invalide', 'Invalid model name'))
@@ -152,8 +177,12 @@ def prepare_model(name,game):
         raise ValueError(ui('Sélectionne le dossier du jeu dans Outils → Paramètres.', 'Set the game folder in Tools → Settings.'))
     with tempfile.TemporaryDirectory(prefix='model-names-', dir=CACHE) as folder:
         names = drawable_names(pathlib.Path(folder), [name])
-        entry = next((entry for model, entry in find_drawables(game, f'*{name}*', names)
-                      if model == name.lower()), None)
+        entry = known_drawables(game).get(name.lower())
+        if entry is None:
+            entry = next((entry for model, entry in find_drawables(game, f'*{name}*', names)
+                          if model == name.lower()), None)
+            if entry is not None:
+                remember_drawables(game, {name.lower(): entry})
         if entry is None:
             raise ValueError(ui('Aucun maillage ZDR ou ZFT trouvé dans le jeu pour ce modèle.', 'No ZDR or ZFT mesh was found in the game for this model.'))
         out = ROOT / 'mapping_app/previews/ondemand' / (name + '.glb')
@@ -162,41 +191,60 @@ def prepare_model(name,game):
     return result
 
 
-def catalogue_batch(job_dir):
+def catalogue_batch(job_dir, number):
     job = json.loads((job_dir / 'job.json').read_text(encoding='utf-8'))
-    batch = json.loads((job_dir / 'batch.json').read_text(encoding='utf-8'))
+    batch = json.loads((job_dir / f'batch-{number}.json').read_text(encoding='utf-8'))
     cache = job_dir / 'drawables.json'
     stop = job_dir / 'stop'
     results = {}
-    needed = {name.lower() for name, path in job['models'].items() if not path}
+    # With the detail tool, only what it does not read well is converted: see `converted` in the editor.
+    converted = set(job['converted']) if job.get('tool') else job['models'].keys()
+    needed = {name.lower() for name, path in job['models'].items() if not path and (name in converted or name in batch)}
     names = drawable_names(job_dir, needed)
     if not cache.exists():
         if needed and (not job['game'] or not (pathlib.Path(job['game']) / 'levels.rpf').is_file()):
             raise ValueError(ui('Sélectionne le dossier du jeu dans Outils → Paramètres.', 'Set the game folder in Tools → Settings.'))
-        drawables = {}
-        for pattern in ('*.zdr', '*.zft'):
+        drawables = {name: entry for name, entry in known_drawables(job['game']).items() if name in needed} if needed else {}
+        found = {}
+        # Vehicles are all of the second kind: often nothing is left to look for after it.
+        for pattern in ('*.zft', '*.zdr'):
             if stop.exists():
                 return results
+            if needed <= drawables.keys():
+                break
             for name, entry in find_drawables(job['game'], pattern, names):
                 if name in needed:
                     drawables.setdefault(name, entry)
+                    found.setdefault(name, entry)
+        if found:
+            remember_drawables(job['game'], found)
         cache.write_text(json.dumps(drawables), encoding='utf-8')
     else:
         drawables = json.loads(cache.read_text(encoding='utf-8'))
-    for name in batch:
+        for name in {name.lower() for name in batch} - drawables.keys():
+            entry = known_drawables(job['game']).get(name)
+            if entry is None:
+                entry = next((entry for model, entry in find_drawables(job['game'], f'*{name}*', names) if model == name), None)
+            if entry is not None:
+                drawables[name] = entry
+                remember_drawables(job['game'], {name: entry})
+    def convert(name):
         if stop.exists():
-            break
+            return None
         if not re.fullmatch(r'[A-Za-z0-9_+.-]+', name) or name in ('.', '..'):
-            results[name] = {'error': ui('Nom de modèle invalide', 'Invalid model name')}
-            continue
+            return {'error': ui('Nom de modèle invalide', 'Invalid model name')}
         if name.lower() not in drawables:
-            results[name] = {'error': 'Aucun maillage ZDR ou ZFT trouvé dans le jeu'}
-            continue
+            return {'error': ui('Aucun maillage ZDR ou ZFT trouvé dans le jeu', 'No ZDR or ZFT mesh was found in the game')}
         try:
-            path = export_model(job['game'], drawables[name.lower()], job_dir / 'raw' / (name + '.glb'), names)
-            results[name] = {'path': path}
+            return {'path': export_model(job['game'], drawables[name.lower()], job_dir / 'raw' / (name + '.glb'), names)}
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            results[name] = {'error': str(error)}
+            return {'error': str(error)}
+
+    # Each conversion is a process of its own that spends its time reading the game.
+    with ThreadPoolExecutor(max_workers=max(2, min(6, (os.cpu_count() or 4) // 2))) as pool:
+        for name, result in zip(batch, pool.map(convert, batch)):
+            if result is not None:
+                results[name] = result
     return results
 
 def jenkins_hash(data):
@@ -467,9 +515,15 @@ if __name__=='__main__':
         dest=pathlib.Path(job);tmp=dest.with_suffix('.tmp');tmp.write_text(json.dumps(result),encoding='utf-8');tmp.replace(dest)
     elif cmd=='index':print('Local models:',len(index_models()))
     elif cmd == 'catalogue-batch':
-        job_dir = pathlib.Path(sys.argv[2])
-        result = catalogue_batch(job_dir)
-        (job_dir / 'batch-result.json').write_text(json.dumps(result), encoding='utf-8')
+        job_dir, number = pathlib.Path(sys.argv[2]), int(sys.argv[3])
+        try:
+            result = catalogue_batch(job_dir, number)
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            (job_dir / 'conversion.log').write_text(str(error), encoding='utf-8')
+            sys.exit(1)
+        target = job_dir / f'batch-{number}-result.json'
+        target.with_suffix('.tmp').write_text(json.dumps(result), encoding='utf-8')
+        target.with_suffix('.tmp').replace(target)
     elif cmd=='model':
         name,game,job=sys.argv[2:5]
         try:result=dict(ok=True,model=name,path=prepare_model(name,game))

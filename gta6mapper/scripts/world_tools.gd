@@ -214,6 +214,7 @@ func tick(dt: float) -> void:
 			line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			highlight.add_child(line)
 		if collisions:
+			app.live_world.make_model_solid(str(entry.base.model))
 			for shape: CollisionShape3D in entry.shapes:
 				if not is_instance_valid(shape): continue
 				var debug := MeshInstance3D.new()

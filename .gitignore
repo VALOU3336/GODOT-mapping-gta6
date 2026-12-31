@@ -10,6 +10,7 @@ target/
 /projects/
 /tools/godot/
 /tools/openrage-facade-src/
+/tools/openrage-mapper-src/
 /tools/openrage-src/*
 !/tools/openrage-src/crates/
 /tools/openrage-src/crates/*

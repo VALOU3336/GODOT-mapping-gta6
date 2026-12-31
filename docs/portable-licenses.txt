@@ -35,6 +35,10 @@ The included Kit-Props-Custom-VODKA/licences folder contains the OpenRAGE,
 ViceHook and VISE notices for the runtime dependencies from Mapper v3.3.0.
 MapLoader sources and build scripts accompany the v3.4.0 source archive.
 
+mapper-stream is built from this repository (tools/openrage-src/crates/mapper-stream) with
+the libraries of OpenRAGE 0.8.0, modified by tools/openrage-mapper.patch. GPL-3.0-only,
+like OpenRAGE: see its bundled LICENSE. Build it with scripts/build-mapper-stream.ps1.
+
 facade-native is built from this repository with the or-io and or-interchange libraries of
 OpenRage, revision 5f5c0d5dd4e38c6938434a289377b9694ededafc, modified by
 tools/openrage-facade.patch. MIT License, Copyright (c) 2026 OpenRage contributors:

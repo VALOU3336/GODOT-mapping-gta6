@@ -406,7 +406,7 @@ func sample(mouse: Vector2):
 			for i in mesh.get_surface_count():
 				var m := mesh.surface_get_material(i)
 				if m == null or not m.has_meta("terrain_atlas"): continue
-				var digest := str(m.get_meta("terrain_atlas"))
+				var digest := MapperModelFile.ground_digest(str(m.get_meta("terrain_atlas")))
 				if MapperTerrain.valid_layer(digest + "/0", 0): sources[digest] = true
 	if sources.is_empty():
 		app.status(MapperI18n.text("Pas de texture de sol à cet endroit. Attends le détail ou vise un autre sol."))

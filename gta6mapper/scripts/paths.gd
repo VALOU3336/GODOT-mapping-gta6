@@ -37,7 +37,7 @@ static func start_render_worker(script: String, log_file: String, arguments: Arr
 	if OS.has_feature("editor"):
 		command.append_array(["--path", root() + "/gta6mapper"])
 	command.append_array(["--rendering-method", "gl_compatibility", "--rendering-driver", "opengl3",
-		"--max-fps", "60", "--resolution", "32x32", "--position", "-32000,-32000",
+		"--max-fps", "240", "--resolution", "32x32", "--position", "-32000,-32000",
 		"--log-file", log_file, "--script", "res://scripts/" + script, "--"])
 	command.append_array(arguments)
 	return OS.create_process(executable, command, false)

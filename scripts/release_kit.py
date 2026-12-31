@@ -9,7 +9,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 KIT = "Kit-Props-Custom-VODKA/"
 DEV_LOADER = "CC5F27A0374375ED8FC7B449483FFFD449BC267B4F23A9E9A430274620DBB43E"
-VERSION = "3.5.1"
+VERSION = "3.6.0"
 
 def sha(blob):
     return hashlib.sha256(blob).hexdigest().upper()
@@ -48,15 +48,23 @@ def native_tool(path):
         raise RuntimeError("Build tools/facade-native from this checkout and pass it with --facade-native")
     return blob
 
-def make_kit(deps, stage, facade_native):
+def stream_tool(path):
+    """The tool that reads the game's models for the editor. The one of the 3.3.0 package writes a format it no longer reads."""
+    blob = Path(path).read_bytes() if path else b""
+    if blob[:2] != b"MZ" or b"--library" not in blob or b"library-models.json" not in blob:
+        raise RuntimeError("Build mapper-stream from this checkout and pass it with --mapper-stream")
+    return blob
+
+def make_kit(deps, stage, facade_native, mapper_stream):
     native = native_tool(facade_native)
+    stream = stream_tool(mapper_stream)
     loader = build_loader(deps["vicehook-sdk.zip"], stage / "native")
     files = {}
     with zipfile.ZipFile(deps["mapper-runtime.zip"]) as z:
         # Keep the native dependencies and licence notices, never the older editor or scripts.
         for path in z.namelist():
             if path.startswith((KIT + "bin/", KIT + "licences/")) or path in (
-                KIT + "kenney-box.glb", "tools/mapper-stream-6.exe", "gta6mapper/data/kenney-box.glb"):
+                KIT + "kenney-box.glb", "gta6mapper/data/kenney-box.glb"):
                 if not path.endswith("/"):
                     files[path] = z.read(path)
     for script in ("prepare-kenney-lods.mjs", "prepare-kenney-bench.mjs"):
@@ -75,6 +83,8 @@ def make_kit(deps, stage, facade_native):
             raise RuntimeError(f"Missing from the runtime package: {name}")
         files[KIT + name] = native
     print("facade-native SHA-256", sha(native))
+    files["tools/mapper-stream-7.exe"] = stream
+    print("mapper-stream SHA-256", sha(stream))
     files[KIT + "SHA256SUMS.txt"] = "".join(
         f"{sha(data)}  {name[len(KIT):]}\n" for name, data in sorted(files.items())
         if name.startswith(KIT + "bin/")).encode("ascii")

@@ -1,17 +1,17 @@
-# GTA 6 Mapper 3.5.1
+# GTA 6 Mapper 3.6.0
 
 Éditeur Godot pour placer des objets, importer des GLB et exporter un mapping GTA VI. Interface en français et en anglais, pour Windows x64.
 
-## [Télécharger la version 3.5.1](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.5.1)
+## [Télécharger la version 3.6.0](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/tag/v3.6.0)
 
 | Objectif | Téléchargement |
 | --- | --- |
-| Ouvrir directement l’éditeur | [EXE autonome](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.1/GTA.6.Mapper.exe) |
-| Installer l’éditeur compilé, le PCK et tous les outils dans un dossier | [ZIP Windows](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.1/GTA6-Mapper-Windows-3.5.1.zip) |
-| Jouer à un mapping déjà exporté | [Kit VODKA](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.1/Kit-Props-Custom-VODKA-3.5.1.zip) |
-| Modifier et recompiler le Mapper | [Code source](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.1/GTA6-Mapper-Source-3.5.1.zip) |
+| Ouvrir directement l’éditeur | [EXE autonome](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.6.0/GTA.6.Mapper.exe) |
+| Installer l’éditeur compilé, le PCK et tous les outils dans un dossier | [ZIP Windows](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.6.0/GTA6-Mapper-Windows-3.6.0.zip) |
+| Jouer à un mapping déjà exporté | [Kit VODKA](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.6.0/Kit-Props-Custom-VODKA-3.6.0.zip) |
+| Modifier et recompiler le Mapper | [Code source](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.6.0/GTA6-Mapper-Source-3.6.0.zip) |
 
-Les deux éditions incluent le kit. Vérifie les fichiers non signés avec [SHA256SUMS.txt](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.5.1/SHA256SUMS.txt). Pour le ZIP, décompresse le dossier entier et ouvre **Lancer le Mapper.bat**. Pour l’EXE autonome, **Accueil → Ouvrir les fichiers du Mapper** ouvre le dossier de travail. [Guide portable et compilation](docs/27_PORTABLE.md).
+Les deux éditions incluent le kit. Vérifie les fichiers non signés avec [SHA256SUMS.txt](https://github.com/VALOU3336/GODOT-mapping-gta6/releases/download/v3.6.0/SHA256SUMS.txt). Pour le ZIP, décompresse le dossier entier et ouvre **Lancer le Mapper.bat**. Pour l’EXE autonome, **Accueil → Ouvrir les fichiers du Mapper** ouvre le dossier de travail. [Guide portable et compilation](docs/27_PORTABLE.md).
 
 Le [profil VODKA 0.9.1](docs/28_VODKA_091.md) prend en charge les paquets de props en streaming testés avec le jeu Xbox Series 1.0.2.1. Il reprend les réglages graphiques et sépare les sauvegardes. Le jeu et le port sont à fournir localement. Les remplacements de façades en streaming utilisent toujours la 0.5.5.
 
@@ -23,6 +23,8 @@ Le Mapper s’ouvre sur l’**accueil** : tes projets avec une image de la carte
 - **Modifier la ville** · Choisis un élément du jeu, ouvre un mur, vide une parcelle ou ajoute un bloc.
 - **Terrain** · Sculpte le relief et peins les sols. Cette partie est expérimentale.
 - **Exporter** · Vérifie ce qui part, puis joue sur ce PC ou partage un dossier.
+
+Les détails de la ville suivent la caméra, et les rues voisines se préparent d’avance. Une fois la carte préparée, **Préparer** dans la bibliothèque dessine les miniatures de tous les objets en une à deux minutes ; un modèle choisi s’affiche ensuite presque aussitôt. [Mesures et fonctionnement](docs/33_CHARGEMENT.md)
 
 **Ctrl + K** trouve toutes les actions et tous les modèles. **Tab** masque l’interface. **Aide** liste les raccourcis.
 
@@ -55,6 +57,8 @@ Les [trois projets d’exemple](docs/exemples/) sont fournis au format JSON. Les
 | [`Kit-Props-Custom-VODKA/`](Kit-Props-Custom-VODKA/) | Les scripts de préparation et de lancement. Le dossier `bin/` est inclus dans le ZIP du kit sur GitHub Releases. |
 | [`gta6mapper/`](gta6mapper/) | Le projet Godot. Ouvre `project.godot` pour modifier l’éditeur. |
 | [`scripts/`](scripts/) et [`tools/facade-native/`](tools/facade-native/) | Le lanceur que le Mapper ajoute à l’export et les sources de l’outil qui prépare les ressources. |
+| [`tools/openrage-src/crates/mapper-stream/`](tools/openrage-src/crates/mapper-stream/) | Les sources de l’outil qui lit les modèles du jeu pour les détails de la ville et la bibliothèque. |
+| `cache/mapper/` | La carte, les détails et les miniatures créés depuis ton jeu. [Ce que tu peux supprimer](docs/33_CHARGEMENT.md#où-sont-les-fichiers) |
 | `build/` | L’exécutable du Mapper et son fichier `.pck` après compilation. `build/Prop-Mapping-Runtime/` reçoit les ressources préparées pour le jeu. |
 | `projects/` et le dossier d’export que tu choisis | `projects/` conserve les projets modifiables et leurs props. Le dossier `Mon mapping - Export` est le paquet à partager. |
 
@@ -97,7 +101,7 @@ Cette section sert à afficher la carte dans GTA6 Mapper pour éditer un projet.
 
 Une installation fraîche affiche **Carte non préparée** et quelques aperçus locaux tant que le fond et les modèles n’ont pas été générés. Les journaux de jeu concernent les tests en mode Histoire.
 
-Avec le ZIP Windows 3.5.1, décompresse l’archive dans un dossier où tu peux écrire et ouvre **Lancer le Mapper.bat**. Sur l’accueil, dans **Avant de commencer**, choisis le dossier de ton jeu Xbox Series 1.0.2.1, celui qui contient `levels.rpf`, puis clique sur **Préparer** à côté de **Carte de Vice City**. Le ZIP contient OpenRAGE et Python, utilisés pour générer le fond et ses secteurs en local. Au premier lancement, prévois quelques Gio libres ainsi que le temps de construire l’index. Attends **Préparation de la carte terminée** avant de fermer le Mapper.
+Avec le ZIP Windows 3.6.0, décompresse l’archive dans un dossier où tu peux écrire et ouvre **Lancer le Mapper.bat**. Sur l’accueil, dans **Avant de commencer**, choisis le dossier de ton jeu Xbox Series 1.0.2.1, celui qui contient `levels.rpf`, puis clique sur **Préparer** à côté de **Carte de Vice City**. Le ZIP contient OpenRAGE et Python, utilisés pour générer le fond et ses secteurs en local. Au premier lancement, prévois quelques Gio libres ainsi que le temps de construire l’index. Attends **Préparation de la carte terminée** avant de fermer le Mapper.
 
 Les prérequis et commandes ci-dessous servent à préparer le fond depuis une copie des sources.
 
@@ -131,8 +135,8 @@ En cas d’erreur Vulkan au démarrage, lance `& '.\Lancer le mappeur compile.ba
 
 | Fonction | Dépendance et chemin dans le dépôt |
 | --- | --- |
-| Détail automatique autour de la caméra | Copie `tools/mapper-stream-6.exe` depuis le kit de compilation ou une installation du mappeur déjà fonctionnelle. Active ensuite **Charger automatiquement les détails autour de la caméra** dans **Paramètres → Carte et mémoire**. |
-| Prévisualiser les props et préparer le catalogue 3D | Décompresse l’archive Windows x64 de ViceRPF **0.3.0** dans `tools/vicerpf/vicerpf-v0.3.0-windows-x64/`. Garde `vicerpf.exe` et `vicerpf_mods.dll` dans ce dossier. [ViceRPF 0.3.0](https://github.com/0x000NULL/vicerpf/releases/tag/v0.3.0) |
+| Détail automatique autour de la caméra, modèles et miniatures de la bibliothèque | Compile `tools/mapper-stream-7.exe` avec le script ci-dessous, ou copie-le depuis une installation 3.6.0. Active ensuite **Charger automatiquement les détails autour de la caméra** dans **Paramètres → Carte et mémoire**. |
+| Prévisualiser les véhicules et les personnages | Décompresse l’archive Windows x64 de ViceRPF **0.3.0** dans `tools/vicerpf/vicerpf-v0.3.0-windows-x64/`. Garde `vicerpf.exe` et `vicerpf_mods.dll` dans ce dossier. [ViceRPF 0.3.0](https://github.com/0x000NULL/vicerpf/releases/tag/v0.3.0) |
 | Préparer les calques de référence SixNG | Place `sixng.exe` de l’archive Windows x64 **0.49.0** dans `tools/sixng/`. Ouvre **SixNG : préparer une zone…** avec Ctrl + K. [SixNG 0.49.0](https://github.com/holdmysocks/SixNG/releases/tag/v0.49.0) |
 | Exporter les ouvertures de façade | Place `facade-native.exe` du kit dans `tools/facade-native/target/release/` ou recompile-le avec les étapes ci-dessous. |
 | Exporter les props personnalisés | Place `facade-native.exe` dans `Kit-Props-Custom-VODKA/bin/stream/` et `openrage-cli-facade.exe` dans `Kit-Props-Custom-VODKA/bin/`. Le premier doit prendre en charge `pack-stream-prop`, `pack-stream-registries` et `verify-stream-package`, ainsi que `clear-plot` et `inspect-plot` pour les parcelles et l’occlusion. Copie aussi `vocabulary.txt` dans `Kit-Props-Custom-VODKA/bin/stream/names/`. Garde Godot 4.3 console dans `tools/godot/` pour exporter depuis le projet Godot. Le Mapper Windows utilise son propre exécutable pour cette étape. |
@@ -155,12 +159,10 @@ Le script ci-dessous récupère la révision publique d’[OpenRage](https://git
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-facade-native.ps1 -Output .\build\facade-native.exe -Test
 ```
 
-Pour recompiler l’outil du détail automatique, demande au mainteneur du kit l’espace de travail correspondant, à placer dans `tools/openrage-src/`.
+L’outil du détail automatique et de la bibliothèque se compile de la même façon, depuis la version publique [OpenRAGE 0.8.0](https://github.com/Two-Play/openrage/releases/tag/v0.8.0), à laquelle le script applique `tools/openrage-mapper.patch`.
 
 ```powershell
-rustup toolchain install 1.100.1-x86_64-pc-windows-msvc
-cargo +1.100.1 build --release --locked --manifest-path tools/openrage-src/crates/mapper-stream/Cargo.toml
-Copy-Item tools/openrage-src/target/release/mapper-stream.exe tools/mapper-stream-6.exe
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-mapper-stream.ps1 -Output .\tools\mapper-stream-7.exe -Test
 ```
 
 Copie `facade-native.exe` dans `Kit-Props-Custom-VODKA/bin/` et `Kit-Props-Custom-VODKA/bin/stream/`. Si tu as déjà une installation du mappeur configurée, tu peux y copier le nouvel EXE et le PCK dans son dossier `build` pour retrouver ses outils et son cache.

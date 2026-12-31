@@ -1,13 +1,15 @@
 extends SceneTree
 
-const BATCH_SIZE := 8
+const BATCH_SIZE := 18
 const SPACE_RESERVE := 1024 * 1024 * 1024
 const Studio = preload("res://scripts/preview_studio.gd")
+const PICTURES = preload("res://scripts/library_pictures.gd")
 var directory: String
 var spec: Dictionary
 var output_dir: DirAccess
 var thumbnail_view: SubViewport
 var thumbnail_camera: Camera3D
+var batches := 0
 var done := 0
 var ready_count := 0
 var total := 0
@@ -47,17 +49,36 @@ func run() -> void:
 	var local: Array[String] = []
 	var missing: Array[String] = []
 	var cached: Array[String] = []
+	# Only their picture is prepared: the model itself is read from the game in a moment when it is chosen.
+	var pictured: Array[String] = []
+	var converted := {}
+	for model in spec.get("converted", []): converted[model] = true
+	var tool := not str(spec.get("tool", "")).is_empty()
 	for model in models:
 		if not model.is_valid_filename() or model in [".", ".."]:
 			record(model, MapperI18n.text("Nom de modèle invalide"))
 		elif FileAccess.file_exists(scene_path(model)):
 			if FileAccess.file_exists(thumbnail_path(model)): record(model)
 			else: cached.append(model)
-		elif FileAccess.file_exists(str(models[model])):
+		elif FileAccess.file_exists(str(models[model])) or bundled(str(models[model])):
 			local.append(model)
+		elif tool and not converted.has(model):
+			if FileAccess.file_exists(thumbnail_path(model)): record(model)
+			else: pictured.append(model)
 		else:
 			missing.append(model)
 	report("running")
+	# The first conversion looks for its models in the game while the pictures are drawn.
+	var converting := start_batch(missing)
+	if not pictured.is_empty():
+		if not has_space(): return
+		# What the tool cannot read goes the way of the vehicles.
+		var pictures := PICTURES.new(self)
+		missing.append_array(await pictures.draw(pictured))
+		if pictures.without_index:
+			report("error", MapperI18n.text("Prépare d’abord la carte depuis l’accueil. La bibliothèque lit ensuite le jeu en quelques minutes."))
+			quit(1)
+			return
 	for model in cached:
 		if cancelled(): break
 		if not has_space(): return
@@ -66,30 +87,35 @@ func run() -> void:
 		if cancelled(): break
 		if not has_space(): return
 		record(model, await bake(model, str(models[model])))
-	for offset in range(0, missing.size(), BATCH_SIZE):
+	if converting.is_empty(): converting = start_batch(missing)
+	while not converting.is_empty():
+		while OS.is_process_running(converting.pid): await create_timer(0.02).timeout
+		var results = load_json("batch-%d-result.json" % converting.number)
 		if cancelled(): break
-		if not has_space(): return
-		var batch := missing.slice(offset, offset + BATCH_SIZE)
-		if MapperDocument.write_atomic(directory + "/batch.json", JSON.stringify(batch)) != OK:
-			report("error", MapperI18n.text("Écriture du lot impossible"))
-			quit(1)
-			return
-		var result_file := directory + "/batch-result.json"
-		if FileAccess.file_exists(result_file): DirAccess.remove_absolute(result_file)
-		var logs: Array = []
-		var code := OS.execute(str(spec.python), [str(spec.converter), "catalogue-batch", directory], logs, true)
-		var results = load_json("batch-result.json")
-		if code != 0 or not results is Dictionary:
-			MapperDocument.write_atomic(directory + "/conversion.log", "\n".join(PackedStringArray(logs)))
+		if not results is Dictionary:
 			report("error", MapperI18n.text("Échec de l’indexation ou du convertisseur. Voir conversion.log."))
 			quit(1)
 			return
+		if not has_space(): return
+		# The next models are converted while these are drawn.
+		converting = start_batch(missing)
 		for model in results:
 			var source := str(results[model].get("path", ""))
 			if not cancelled():
 				record(model, await bake(model, source) if not source.is_empty() else str(results[model].error))
 			if not source.is_empty(): DirAccess.remove_absolute(source)
 	finish()
+
+# Takes the next models of the list and has them converted. Empty when there are none left.
+func start_batch(missing: Array[String]) -> Dictionary:
+	if missing.is_empty() or cancelled(): return {}
+	batches += 1
+	var batch := missing.slice(0, BATCH_SIZE)
+	for model in batch: missing.erase(model)
+	var pid := -1
+	if MapperDocument.write_atomic(directory + "/batch-%d.json" % batches, JSON.stringify(batch)) == OK:
+		pid = OS.create_process(str(spec.python), [str(spec.converter), "catalogue-batch", directory, str(batches)], false)
+	return {"pid": pid, "number": batches}
 
 func fill_thumbnails() -> void:
 	var models: Dictionary = spec.models
@@ -139,8 +165,12 @@ func save_scene(model: String, node: Node3D, bounds: AABB) -> String:
 		return MapperI18n.text("Publication de la scène impossible")
 	return ""
 
+# The example prop comes with the editor, where only the resource loader finds it.
+func bundled(source: String) -> bool:
+	return source.begins_with("res://") and ResourceLoader.exists(source)
+
 func read_geometry(source: String) -> Node3D:
-	if source.ends_with(".scn"):
+	if source.ends_with(".scn") or bundled(source):
 		var packed := ResourceLoader.load(source, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
 		return packed.instantiate() as Node3D if packed != null else null
 	var doc := GLTFDocument.new()
@@ -167,6 +197,9 @@ func render_thumbnail(model: String, node: Node3D, bounds: AABB) -> String:
 	thumbnail_view.add_child(node)
 	thumbnail_camera.make_current()
 	Studio.frame_model(thumbnail_camera, node, bounds)
+	# A body that follows a skeleton is only drawn once the skeleton had a frame to settle.
+	await process_frame
+	await process_frame
 	thumbnail_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	# Resume outside frame_post_draw so the next capture can schedule a new frame.
 	await RenderingServer.frame_post_draw

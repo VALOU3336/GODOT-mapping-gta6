@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from release_kit import make_kit, native_tool, package_windows
+from release_kit import make_kit, native_tool, package_windows, stream_tool
 from portable_inputs import FILES, verified, hash_path
 from mapper_windows_icon import icon_images, replace as set_windows_icon, verify as verify_windows_icon
 
@@ -28,7 +28,7 @@ VICERPF_FILES = frozenset(("vicerpf.exe", "vicerpf_mods.dll", "LICENSE", "README
 OPEN_ROOT = "openrage-v0.8.0-windows-x86_64/"
 VICE_ROOT = "vicerpf-v0.3.0-windows-x64/"
 TESTS = ("runtime_export", "custom_prop_library", "custom_prop_size", "prop_bundle_geometry", "folder_export", "plot_clearing",
-    "shell_workflow", "terrain", "terrain_ui")
+    "shell_workflow", "terrain", "terrain_ui", "model_file")
 EPOCH = (2000, 1, 1, 0, 0, 0)
 
 def digest(data):
@@ -52,11 +52,11 @@ def prepare_godot(deps, stage):
             shutil.copyfileobj(a,w,1024 * 1024)
     return godot, release
 
-def pack(deps, stage, facade_native):
+def pack(deps, stage, facade_native, mapper_stream):
     mapper = {
         file: (ROOT / file).read_bytes() for file in (
             "tools/mapper_assets.py", "scripts/launch-prop-mapping.ps1",
-            "docs/27_PORTABLE.md", "docs/28_VODKA_091.md", "docs/29_VIDER_UNE_PARCELLE.md", "docs/30_TERRAFORMING.md", "docs/portable-licenses.txt",
+            "docs/27_PORTABLE.md", "docs/28_VODKA_091.md", "docs/29_VIDER_UNE_PARCELLE.md", "docs/30_TERRAFORMING.md", "docs/33_CHARGEMENT.md", "docs/portable-licenses.txt",
         )
     }
     mapper.update(select(deps, "python.zip", "", PY_FILES, "tools/python/"))
@@ -68,7 +68,7 @@ def pack(deps, stage, facade_native):
         "licences/Godot-COPYRIGHT.txt": deps["godot-copyright.txt"].read_bytes(),
         "licences/ViceMenu-source-MIT.txt": deps["vicemenu-MIT.txt"].read_bytes(),
     })
-    mapper.update(make_kit(deps, stage, facade_native))
+    mapper.update(make_kit(deps, stage, facade_native, mapper_stream))
     if len(mapper) > 200 or any(len(d) > 110 * 1024 * 1024 for d in mapper.values()):
         raise ValueError("Portable payload exceeds extraction limits")
     for name in mapper:
@@ -113,10 +113,12 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--stage-root", required=True, type=Path)
     parser.add_argument("--facade-native", required=True, type=Path, help="facade-native.exe built from this checkout")
+    parser.add_argument("--mapper-stream", required=True, type=Path, help="mapper-stream.exe built from this checkout")
     parser.add_argument("--test", action="store_true")
     parser.add_argument("--icon", type=Path, help="PNG-encoded .ico approved for the distribution in question")
     args = parser.parse_args()
     native_tool(args.facade_native)
+    stream_tool(args.mapper_stream)
     output = args.output.resolve()
     if output.suffix.lower() != ".exe" or output.exists():
         raise RuntimeError(f"Output must be a new .exe: {output}")
@@ -138,7 +140,7 @@ def main():
         (godot.parent / "._sc_").touch()
         if icon: configure_icon(stage, release, icon)
         shutil.copy2(ROOT / "scripts/launch-prop-mapping.ps1", stage / "scripts/launch-prop-mapping.ps1")
-        payload = pack(deps, stage, args.facade_native)
+        payload = pack(deps, stage, args.facade_native, args.mapper_stream)
         binary = stage / "build" / output.name
         run(godot, stage, env, "--editor", "--import")
         if args.test:

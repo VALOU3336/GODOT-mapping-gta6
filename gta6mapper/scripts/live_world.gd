@@ -5,7 +5,7 @@ signal changed
 signal geometry_finished(key: String, result: Dictionary)
 const EDIT = preload("res://scripts/world_edit.gd")
 const INSTANCES = preload("res://scripts/world_instances.gd")
-const MAP_SURFACE = preload("res://scripts/map_surface.gd")
+const PROVIDER := "/tools/mapper-stream-7.exe"
 var edits: Dictionary = {}
 var edits_by_model: Dictionary = {}
 var world_records: Dictionary = {}
@@ -27,42 +27,42 @@ var radius := DEFAULT_RADIUS
 var model_limit := 512
 var available_models := 0
 var pid := -1
-var baker_pid := -1
 var control_dir := ""
 var seq := 0
 var last_request := Vector3.INF
 var request_clock := 1.0
 var poll_clock := 0.0
+var library_seq := 0
 var last_snapshot := ""
+var shown_answer := []
 var selection_packet := {}
 var last_camera_position := Vector3.INF
 var travel_velocity := Vector3.ZERO
 var fast_travel := false
 var requested_fast_travel := false
 var heartbeat := 30.0
-var compilation_wait: Dictionary = {}
-var early_imports: Dictionary = {}
-var compiler_failed: Dictionary = {}
-var compiler_ok := false
+var process_clock := 0.0
 var wanted: Dictionary = {}
 var definitions: Dictionary = {}
 var groups: Dictionary = {}
-var pending: Array = []
-var native_pending: Array = []
 var failures: Dictionary = {}
-var workers: Array = []
-var native_requests: Dictionary = {}
-const RAW_IMPORT_LIMIT := 2
-const EARLY_IMPORT_LIMIT := 2
-const MOUNT_BUDGET_USEC := 3500
-const MOUNTS_PER_FRAME := 12
-var native_import_limit := 12
+# Models are read by a few threads: what the view needs first, then the next streets.
+var loaders: Array[Thread] = []
+var load_signal := Semaphore.new()
+var load_mutex := Mutex.new()
+var load_queue: Array = []
+var loaded_models: Array = []
+var loading: Dictionary = {}
+var ahead: Array = []
+const MOUNT_BUDGET_USEC := 4000
+const SOLID_BUDGET_USEC := 1500
+const RELEASE_BUDGET_USEC := 1500
+const LOAD_BUDGET_USEC := 3000
 var lod_dirty := false
 var lod_update_clock := 0.1
 var mount_pending := false
-var texture_pool: Dictionary = {}
-var texture_mutex = Mutex.new()
-var current := ""
+# Models shown whose collisions are not built yet: they are when a ray needs them, or in quiet moments.
+var hollow: Dictionary = {}
 var stopping := false
 var remaining := 0
 var total := 0
@@ -70,6 +70,9 @@ var message := ""
 var native_ready := false
 var geometry_ready := false
 var used_bytes := 0
+var spare_checked := 0
+var released := false
+# Kept for the models around the view that are not shown.
 var budget_mb := 384.0
 var lru: Array = []
 var first_visible_ms := -1
@@ -78,7 +81,7 @@ var request_started := 0
 func _ready() -> void:
 	control_dir = MapperPaths.cache() + "/live/session_" + str(OS.get_process_id())
 	DirAccess.make_dir_recursive_absolute(control_dir)
-	for file in ["stop", "alive", "request.json", "selection.json", "snapshot.json", "prefetch.json", "compile-errors.json", "provider.json", "error.txt"]:
+	for file in ["stop", "alive", "request.json", "selection.json", "snapshot.json", "library.json", "library-models.json", "provider.json", "error.txt"]:
 		if FileAccess.file_exists(control_dir + "/" + file): DirAccess.remove_absolute(control_dir + "/" + file)
 	var cfg = ConfigFile.new()
 	if cfg.load("user://settings.cfg") == OK:
@@ -88,6 +91,10 @@ func _ready() -> void:
 			saved_radius = DEFAULT_RADIUS
 		radius = clampf(saved_radius, 18.0, 100.0)
 		model_limit = int(cfg.get_value("live", "model_limit", 512))
+	if context != null: context.before_ray = make_solid_on
+	for i in clampi(OS.get_processor_count() / 3, 2, 6):
+		var thread := Thread.new()
+		if thread.start(load_models) == OK: loaders.append(thread)
 	start_provider()
 
 func start_provider() -> void:
@@ -97,34 +104,36 @@ func start_provider() -> void:
 	if game.is_empty() or not FileAccess.file_exists(game.path_join("levels.rpf")):
 		message = MapperI18n.text("Choisis le dossier du jeu dans les Paramètres")
 		return
-	var exe := MapperPaths.root() + "/tools/mapper-stream-6.exe"
+	var exe := MapperPaths.root() + PROVIDER
 	if not FileAccess.file_exists(exe):
 		message = MapperI18n.text("Fournisseur de détail absent")
 		return
-	for file in ["request.json", "selection.json", "snapshot.json", "provider.json", "error.txt"]:
+	for file in ["request.json", "selection.json", "snapshot.json", "library.json", "library-models.json", "provider.json", "error.txt"]:
 		if FileAccess.file_exists(control_dir + "/" + file): DirAccess.remove_absolute(control_dir + "/" + file)
 	last_request = Vector3.INF
 	last_snapshot = ""
 	selection_packet.clear()
 	MapperDocument.write_atomic(control_dir + "/alive", "active")
-	native_import_limit = clampi(OS.get_processor_count(), 6, 16)
 	pid = OS.create_process(exe, [game, control_dir, str(OS.get_process_id())], false)
 	if pid < 0:
 		message = MapperI18n.text("Impossible de lancer le fournisseur de détail")
 		return
-	if baker_pid < 0 or not OS.is_process_running(baker_pid):
-		baker_pid = MapperPaths.start_render_worker("bake_live_models.gd", control_dir + "/compiler.log",
-			[MapperPaths.cache() + "/live/models-v3", control_dir])
-	compiler_ok = baker_pid >= 0
 	message = MapperI18n.text("Démarrage du détail autour de la caméra")
+
+# Models the library needs, by name. The provider puts them before everything else.
+func prepare_models(names: Array) -> bool:
+	if not enabled or pid < 0 or not FileAccess.file_exists(control_dir + "/provider.json"): return false
+	library_seq += 1
+	return MapperDocument.write_atomic(control_dir + "/library.json", JSON.stringify({"seq": library_seq, "models": names})) == OK
 
 func focal_point() -> Vector3:
 	var position := camera.global_position
 	# Keep ground-level editing centred on the camera. A high camera can target the
 	# ground it looks at without shifting the focus when working next to a wall.
 	var direction = -camera.global_basis.z
-	if context != null and direction.y < -0.3:
-		var actual_ground = context.pick_surface(position, direction)
+	if context != null and direction.y < -0.3 and position.y > 28.0:
+		# What is not solid yet is not worth a pause here: this only refines where to look.
+		var actual_ground = context.pick_surface(position, direction, 240.0, [], false)
 		if actual_ground is Vector3 and position.y - actual_ground.y > 28.0 and position.distance_to(actual_ground) < 240.0:
 			return actual_ground
 	var ground = Plane(Vector3.UP, 4.0).intersects_ray(camera.global_position, direction)
@@ -135,19 +144,18 @@ func focal_point() -> Vector3:
 func request_at(point: Vector3, force := false) -> void:
 	if not enabled or pid < 0: return
 	var preview := fast_travel and not force
-	if not force and last_request.is_finite() and point.distance_to(last_request) < radius * 0.4 and preview == requested_fast_travel: return
+	if not force and last_request.is_finite() and point.distance_to(last_request) < radius * 0.25 and preview == requested_fast_travel: return
 	var next_seq := seq + 1
 	var limit := mini(model_limit, 192) if preview else model_limit
 	var payload := {"seq": next_seq, "eye": [point.x, -point.z, point.y], "radius": radius, "max_models": limit, "preview": preview}
 	var velocity := Vector3(travel_velocity.x, 0.0, travel_velocity.z)
-	if not force and velocity.length_squared() > 225.0:
-		var ahead := point + (velocity * 0.7).limit_length(radius * 1.6)
-		payload.ahead = [ahead.x, -ahead.z, ahead.y]
+	if not force and velocity.length_squared() > 9.0:
+		var next := point + (velocity * 1.5).limit_length(radius * 1.8)
+		payload.ahead = [next.x, -next.z, next.y]
 	if MapperDocument.write_atomic(control_dir + "/request.json", JSON.stringify(payload)) != OK: return
 	seq = next_seq
 	requested_fast_travel = preview
 	last_request = point
-	early_imports.clear()
 	for model in groups.keys():
 		var box: AABB = groups[model].get_meta("bounds", AABB())
 		var offset := Vector2(maxf(box.position.x - point.x, point.x - box.end.x), maxf(box.position.z - point.z, point.z - box.end.z))
@@ -163,10 +171,8 @@ func request_at(point: Vector3, force := false) -> void:
 func _process(dt: float) -> void:
 	poll_geometry()
 	visible = enabled and camera != null and camera.position.y < 600
-	if stopping:
-		finish_workers()
-		finish_native_requests()
-		return
+	finish_loads()
+	if stopping: return
 	if pid >= 0:
 		heartbeat += dt
 		if heartbeat > 25.0:
@@ -183,17 +189,19 @@ func _process(dt: float) -> void:
 	var speed_sq := Vector2(travel_velocity.x, travel_velocity.z).length_squared()
 	fast_travel = speed_sq > (3600.0 if fast_travel else 8100.0)
 	if camera.position.y >= 600:
-		finish_workers()
-		finish_native_requests()
 		if context != null and context.live_radius > 0:
 			context.live_radius = 0
 			context.update_lod()
 		return
 	request_clock += dt
 	poll_clock += dt
+	process_clock += dt
 	lod_update_clock += dt
-	if request_clock > 0.45:
-		request_clock = 0
+	if process_clock > 0.5:
+		process_clock = 0.0
+		if released:
+			released = false
+			MapperModelFile.trim()
 		if pid >= 0 and not OS.is_process_running(pid):
 			var error_file := control_dir + "/error.txt"
 			message = FileAccess.get_file_as_string(error_file).left(180) if FileAccess.file_exists(error_file) else MapperI18n.text("Fournisseur de détail arrêté")
@@ -202,229 +210,147 @@ func _process(dt: float) -> void:
 			pid = -1
 			changed.emit()
 			return
-		compiler_ok = baker_pid >= 0 and OS.is_process_running(baker_pid)
+	if request_clock > 0.1:
+		request_clock = 0
 		request_at(focal_point())
-	if poll_clock > 0.09:
+	if poll_clock > 0.03:
 		poll_clock = 0
 		read_snapshot()
-		if int(selection_packet.get("seq", -1)) == seq: refresh_compiled()
-	finish_workers()
-	finish_native_requests()
-	var current_selection := int(selection_packet.get("seq", -1)) == seq
-	if current_selection: start_imports()
-	if mount_pending and current_selection:
-		var frame_start = Time.get_ticks_usec()
-		var count = 0
-		mount_pending = false
-		for model in wanted:
-			if not definitions.has(model) or groups.has(model): continue
-			mount_model(model)
-			count += 1
-			if count >= MOUNTS_PER_FRAME or Time.get_ticks_usec() - frame_start >= MOUNT_BUDGET_USEC:
-				mount_pending = true
-				break
-	if lod_dirty and (lod_update_clock >= 0.1 or (native_ready and not importing() and not mount_pending)):
+	if mount_pending: mount_ready()
+	elif not hollow.is_empty() and native_ready and loading.is_empty() and speed_sq < 1.0: make_solid()
+	release_spare()
+	if lod_dirty and (lod_update_clock >= 0.15 or (native_ready and not importing() and not mount_pending)):
 		lod_dirty = false
 		lod_update_clock = 0.0
 		update_footprints()
 
-func start_imports() -> void:
-	while not native_pending.is_empty() and native_requests.size() < native_import_limit:
-		var job = native_pending.pop_front()
-		if ResourceLoader.load_threaded_request(job.path, "Resource", false) == OK:
-			native_requests[job.model] = job.path
-		else:
-			pending.append(job.model)
-	while not pending.is_empty() and workers.size() < RAW_IMPORT_LIMIT:
-		var model = pending.pop_front()
-		if not wanted.has(model) or is_importing(model): continue
-		var source := str(wanted[model].path)
-		var thread = Thread.new()
-		if thread.start(read_model.bind(source)) == OK:
-			workers.append({"model": model, "path": source, "thread": thread})
-		else:
+# Shows what is loaded, nearest first, within the time a frame can give.
+func mount_ready() -> void:
+	var start := Time.get_ticks_usec()
+	mount_pending = false
+	for model in wanted:
+		if not definitions.has(model): continue
+		if groups.has(model) and int(groups[model].get_meta("signature", 0)) == int(wanted[model].signature): continue
+		if Time.get_ticks_usec() - start >= MOUNT_BUDGET_USEC:
+			mount_pending = true
+			return
+		mount_model(model)
+
+# --- reading models
+
+func load_models() -> void:
+	while true:
+		load_signal.wait()
+		load_mutex.lock()
+		var model := str(load_queue.pop_front()) if not load_queue.is_empty() else ""
+		load_mutex.unlock()
+		if stopping: return
+		if model.is_empty(): continue
+		var data := MapperModelFile.read(MapperModelFile.path(model))
+		load_mutex.lock()
+		loaded_models.append([model, data])
+		load_mutex.unlock()
+
+func queue_models() -> void:
+	load_mutex.lock()
+	for model in load_queue: loading.erase(model)
+	load_queue = []
+	load_mutex.unlock()
+	var queue := []
+	for model in wanted:
+		if not definitions.has(model) and not failures.has(model) and not loading.has(model): queue.append(model)
+	var room := int(budget_mb * 1048576.0) - inactive_bytes()
+	for model in ahead:
+		if room <= 0: break
+		if definitions.has(model) or failures.has(model) or loading.has(model): continue
+		queue.append(model)
+		room -= 1048576
+	for model in queue: loading[model] = true
+	load_mutex.lock()
+	load_queue = queue.duplicate()
+	load_mutex.unlock()
+	for model in queue: load_signal.post()
+
+func finish_loads() -> void:
+	load_mutex.lock()
+	var done := loaded_models
+	loaded_models = []
+	load_mutex.unlock()
+	var start := Time.get_ticks_usec()
+	for i in done.size():
+		var model: String = done[i][0]
+		loading.erase(model)
+		if stopping: continue
+		if not done[i][1].is_empty(): store_definition(model, done[i][1])
+		elif FileAccess.file_exists(MapperModelFile.path(model)):
+			# Damaged: the provider makes it again next time.
 			failures[model] = true
-			lod_dirty = true
+			DirAccess.remove_absolute(MapperModelFile.path(model))
+		if Time.get_ticks_usec() - start > LOAD_BUDGET_USEC:
+			for rest in done.slice(i + 1): loading[rest[0]] = true
+			load_mutex.lock()
+			loaded_models = done.slice(i + 1) + loaded_models
+			load_mutex.unlock()
+			return
+
+func importing() -> bool:
+	if geometry_thread != null: return true
+	for model in loading: if stopping or wanted.has(model): return true
+	return false
+
+func inactive_bytes() -> int:
+	var bytes := 0
+	for model in definitions: if not wanted.has(model) and not groups.has(model): bytes += int(definitions[model].bytes)
+	return bytes
 
 func read_snapshot() -> void:
 	var file := control_dir + "/snapshot.json"
 	if not FileAccess.file_exists(file): return
 	var packet := FileAccess.get_file_as_string(file)
-	if packet == last_snapshot: return
+	if packet.is_empty() or packet == last_snapshot: return
 	var data = JSON.parse_string(packet)
-	if not data is Dictionary or not data.get("ready") is Array or int(data.seq) != seq: return
-	if int(selection_packet.get("seq", -1)) != int(data.seq):
+	if not data is Dictionary or not data.get("ready") is Array: return
+	ahead = data.get("ahead", [])
+	var answer := [int(data.seq), int(data.get("revision", 0))]
+	if [int(selection_packet.get("seq", -1)), int(selection_packet.get("revision", 0))] != answer:
 		var parsed = JSON.parse_string(FileAccess.get_file_as_string(control_dir + "/selection.json"))
-		if not parsed is Dictionary or int(parsed.seq) != int(data.seq): return
+		if not parsed is Dictionary or [int(parsed.seq), int(parsed.get("revision", 0))] != answer: return
 		selection_packet = parsed
-	var eye: Array = selection_packet.eye
-	var snapshot_eye := Vector3(float(eye[0]), float(eye[2]), -float(eye[1]))
 	last_snapshot = packet
+	native_ready = data.state == "ready" and int(data.seq) == seq
+	if shown_answer == [answer, data.ready]:
+		queue_models()
+		return
+	shown_answer = [answer, data.ready]
+	# The camera may have moved on meanwhile: this is still nearer to it than what is shown.
 	remaining = int(data.remaining)
 	total = int(data.total)
 	available_models = int(selection_packet.get("available_models", total))
 	var available := {}
 	for id in data.ready: available[id] = true
-	var enhanced := {}
-	for id in data.get("materials", []): enhanced[id] = true
 	var next := {}
-	pending.clear()
-	native_pending.clear()
-	compilation_wait.clear()
 	for item in selection_packet.instances:
 		var model := str(item.model)
 		if not available.has(model): continue
 		var visual_only := bool(item.get("visual_only", false))
-		var signature := hash([item.transforms, visual_only])
-		var source := material_path(model) if enhanced.has(model) else legacy_path(model)
-		next[model] = {"path": source, "transforms": item.transforms, "signature": signature,
-			"label": item.get("label", model), "visual_only": visual_only}
-	add_edit_placements(next, snapshot_eye)
-	for model in next:
-		queue_definition(model, str(next[model].path))
-	for model in groups.keys():
-		if next.has(model) and int(groups[model].get_meta("signature", 0)) != int(next[model].signature):
-			drop_group(model)
+		next[model] = {"poses": item.poses, "signature": hash([item.poses, visual_only]), "label": item.get("label", model), "visual_only": visual_only}
+	add_edit_placements(next, eye_of(selection_packet))
 	wanted = next
 	mount_pending = true
-	native_ready = data.state == "ready" and int(data.seq) == seq
-	geometry_ready = native_ready or available.size() >= total
-	trim()
+	geometry_ready = data.state == "ready" or available.size() >= total
+	queue_models()
 	message = MapperI18n.text("Détail automatique : %d / %d modèles prêts") % [groups.size(), total]
 	lod_dirty = true
 	changed.emit()
 
-func is_importing(model: String) -> bool:
-	if native_requests.has(model): return true
-	for job in workers:
-		if job.model == model: return true
-	return false
-
-func importing() -> bool:
-	return not workers.is_empty() or not native_requests.is_empty() or geometry_thread != null
-
-func finish_workers() -> void:
-	var completed := false
-	for job in workers.duplicate():
-		if job.thread.is_alive(): continue
-		var data = job.thread.wait_to_finish()
-		workers.erase(job)
-		completed = true
-		var model = str(job.model)
-		if data is Dictionary and not data.is_empty():
-			data.erase("images") # Only the offline compiler needs unused source images.
-			store_definition(model, str(job.path), data)
-		elif not stopping and wanted.has(model) and job.path == material_path(model) and FileAccess.file_exists(legacy_path(model)):
-			wanted[model].path = legacy_path(model)
-			queue_definition(model, wanted[model].path)
-		elif not definitions.has(model):
-			failures[model] = true
-	if completed:
-		mount_pending = true
-		lod_dirty = true
-		trim()
-
-func read_model(file: String) -> Dictionary:
-	var native = file.trim_suffix(".glb") + ".res"
-	if FileAccess.file_exists(native):
-		var model = ResourceLoader.load(native)
-		if model is MapperWorldModel:
-			calibrate_missing_materials(model.parts)
-			return {"parts": model.parts, "bytes": model.bytes_estimated}
-	var doc = GLTFDocument.new()
-	var state = GLTFState.new()
-	if doc.append_from_file(file, state) != OK: return {}
-	share_textures(file, state)
-	MAP_SURFACE.apply(state)
-	# ImporterMesh keeps vertex arrays on the CPU. No GPU readback to construct picking shapes.
-	var shapes = {}
-	var bytes := 0
-	for gltf_mesh in state.get_meshes():
-		var importer = gltf_mesh.mesh
-		if importer == null: continue
-		var faces = PackedVector3Array()
-		for surface in importer.get_surface_count():
-			var arrays = importer.get_surface_arrays(surface)
-			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-			bytes += vertices.size() * 48 + indices.size() * 4
-			if indices.is_empty(): faces.append_array(vertices)
-			else:
-				var previous = faces.size()
-				faces.resize(previous + indices.size())
-				for i in indices.size(): faces[previous + i] = vertices[indices[i]]
-		var shape = ConcavePolygonShape3D.new()
-		shape.set_faces(faces)
-		shape.backface_collision = true
-		var mesh = importer.get_mesh()
-		shapes[mesh.get_instance_id()] = shape
-	for image in state.get_images():
-		if image != null: bytes += image.get_width() * image.get_height() * 4
-	var node = doc.generate_scene(state)
-	if node == null: return {}
-	var parts = []
-	gather_parts(node, Transform3D.IDENTITY, shapes, parts)
-	node.free()
-	calibrate_missing_materials(parts)
-	return {"parts": parts, "bytes": bytes, "images": state.get_images()}
-
-func gather_parts(node: Node, xf: Transform3D, shapes: Dictionary, result: Array) -> void:
-	if node is Node3D: xf = xf * node.transform
-	if node is MeshInstance3D and node.mesh != null:
-		var materials = []
-		for i in node.mesh.get_surface_count():
-			var material = node.mesh.surface_get_material(i)
-			if material is BaseMaterial3D: material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
-			materials.append(node.get_surface_override_material(i))
-		result.append({"mesh": node.mesh, "xf": xf, "shape": shapes.get(node.mesh.get_instance_id()), "materials": materials})
-	for child in node.get_children(): gather_parts(child, xf, shapes, result)
+static func eye_of(packet: Dictionary) -> Vector3:
+	var eye: Array = packet.eye
+	return Vector3(float(eye[0]), float(eye[2]), -float(eye[1]))
 
 static func game_transform(array: Array) -> Transform3D:
 	var convert = Basis(Vector3.RIGHT, Vector3.FORWARD, Vector3.UP)
 	var basis = Basis(Vector3(float(array[0]), float(array[1]), float(array[2])), Vector3(float(array[4]), float(array[5]), float(array[6])), Vector3(float(array[8]), float(array[9]), float(array[10])))
 	return Transform3D(convert * basis * convert.inverse(), convert * Vector3(float(array[12]), float(array[13]), float(array[14])))
-
-func live_path(model: String) -> String:
-	var path := material_path(model)
-	return path if FileAccess.file_exists(path) else legacy_path(model)
-
-func legacy_path(model: String) -> String:
-	return MapperPaths.cache() + "/live/models-v2/" + model + ".glb"
-
-func material_path(model: String) -> String:
-	return MapperPaths.cache() + "/live/models-v3/" + model + ".glb"
-
-func queue_definition(model: String, path: String) -> void:
-	if is_importing(model) or failures.has(model): return
-	if definitions.has(model):
-		var source := str(definitions[model].get("source", ""))
-		if source == path or source == material_path(model): return
-	var native = path.trim_suffix(".glb") + ".res"
-	if FileAccess.file_exists(native):
-		native_pending.append({"model": model, "path": native})
-	elif (first_visible_ms < 0 and native_pending.is_empty() and native_requests.is_empty()
-			and (early_imports.has(model) or early_imports.size() < EARLY_IMPORT_LIMIT) and FileAccess.file_exists(path)):
-		early_imports[model] = true
-		pending.append(model)
-	elif compiler_ok and not compiler_failed.has(path):
-		compilation_wait[model] = native
-	elif FileAccess.file_exists(path):
-		pending.append(model)
-
-func refresh_compiled() -> void:
-	if compilation_wait.is_empty(): return
-	var error_file := control_dir + "/compile-errors.json"
-	if FileAccess.file_exists(error_file):
-		var value = JSON.parse_string(FileAccess.get_file_as_string(error_file))
-		if value is Dictionary: compiler_failed = value
-	for model in compilation_wait.keys():
-		var native = compilation_wait[model]
-		if FileAccess.file_exists(native):
-			native_pending.append({"model": model, "path": native})
-		elif not compiler_ok or compiler_failed.has(str(native).trim_suffix(".res") + ".glb"):
-			pending.append(model)
-		else: continue
-		compilation_wait.erase(model)
 
 func add_edit_placements(next: Dictionary, eye: Vector3) -> void:
 	if compare_original: return
@@ -438,9 +364,8 @@ func add_edit_placements(next: Dictionary, eye: Vector3) -> void:
 				additional.append(id)
 		if additional.is_empty(): continue
 		if not next.has(model):
-			var path := live_path(str(model))
-			if not definitions.has(model) and not FileAccess.file_exists(path): continue
-			next[model] = {"path": path, "transforms": [], "signature": 0}
+			if not definitions.has(model) and not FileAccess.file_exists(MapperModelFile.path(str(model))): continue
+			next[model] = {"poses": "", "signature": 0}
 		next[model].additional = additional
 		next[model].signature = hash([next[model].signature, additional])
 
@@ -471,6 +396,7 @@ func set_edits(source: Dictionary, layers: Dictionary, original: bool, areas := 
 	for model in affected: invalidate_model(model)
 	if not affected.is_empty():
 		last_snapshot = ""
+		shown_answer = []
 		if not control_dir.is_empty() and FileAccess.file_exists(control_dir + "/snapshot.json"):
 			read_snapshot()
 
@@ -486,6 +412,7 @@ func drop_group(model: String) -> void:
 	group.hide()
 	group.queue_free()
 	groups.erase(model)
+	hollow.erase(model)
 
 func remember_surroundings(records: Dictionary, edits: Dictionary) -> void:
 	for id in edits:
@@ -506,8 +433,11 @@ func mount_model(model: String) -> void:
 	if not wanted.has(model): return
 	var model_edits: Dictionary = {} if compare_original else edits_by_model.get(model, {})
 	var holder := INSTANCES.mount_group(model, wanted[model], definitions[model].parts, model_edits, resolve_edit_parts, plots)
+	# The previous instances leave in the same frame: a shared model must not blink as the view moves.
+	if groups.has(model): drop_group(model)
 	add_child(holder)
 	groups[model] = holder
+	if holder.has_meta("hollow"): hollow[model] = true
 	world_records.merge(holder.get_meta("world_records", {}), true)
 	remember_surroundings(holder.get_meta("world_records", {}), model_edits)
 	lru.erase(model)
@@ -574,6 +504,7 @@ func poll_geometry() -> void:
 
 func pick_instance(from: Vector3, direction: Vector3) -> Dictionary:
 	if not visible or camera == null: return {}
+	make_solid_on(from, direction, 2000.0)
 	var query := PhysicsRayQueryParameters3D.create(from, from + direction * 2000.0, 3)
 	query.hit_back_faces = true
 	var excluded: Array[RID] = []
@@ -594,22 +525,50 @@ func pick_instance(from: Vector3, direction: Vector3) -> Dictionary:
 		return hit
 	return {}
 
-func trim() -> void:
-	# Active models still serve the current view. Spend the retention budget only on
-	# inactive definitions, newest first, so a short trip back can reuse RAM.
-	var bytes_left := int(budget_mb * 1048576)
-	var count_left := 192
-	for i in range(lru.size() - 1, -1, -1):
-		var model = lru[i]
+# --- collisions
+
+func make_solid() -> void:
+	var start := Time.get_ticks_usec()
+	for model in hollow.keys():
+		if not INSTANCES.make_solid(groups[model], start + SOLID_BUDGET_USEC): return
+		hollow.erase(model)
+
+func make_model_solid(model: String) -> void:
+	if not hollow.has(model): return
+	INSTANCES.make_solid(groups[model])
+	hollow.erase(model)
+
+# A ray must meet what is shown, whether or not its collisions are built yet.
+func make_solid_on(from: Vector3, direction: Vector3, distance: float) -> void:
+	if not visible: return
+	for model in hollow.keys():
+		if INSTANCES.crosses(groups[model], from, from + direction * distance): make_model_solid(model)
+
+# Active models still serve the current view. Spend the retention budget only on inactive
+# definitions, newest first, so a short trip back can reuse RAM. A few leave at a time.
+func release_spare() -> void:
+	if used_bytes <= spare_checked: return
+	var start := Time.get_ticks_usec()
+	var spare := inactive_bytes() - int(budget_mb * 1048576)
+	# The next streets go last, the farthest of them first.
+	var order := lru.duplicate()
+	if spare > 0:
+		var next := {}
+		for model in ahead: next[model] = true
+		order = lru.filter(func(model): return not next.has(model))
+		for i in range(ahead.size() - 1, -1, -1): if definitions.has(ahead[i]): order.append(ahead[i])
+	for model in order:
+		if spare <= 0: break
 		if wanted.has(model) or groups.has(model): continue
+		if Time.get_ticks_usec() - start > RELEASE_BUDGET_USEC: return
 		var bytes := int(definitions[model].bytes)
-		if bytes <= bytes_left and count_left > 0:
-			bytes_left -= bytes
-			count_left -= 1
-			continue
+		spare -= bytes
 		used_bytes -= bytes
 		definitions.erase(model)
-		lru.remove_at(i)
+		lru.erase(model)
+		released = true
+	# Nothing to do until something else is loaded, or the view changes.
+	spare_checked = used_bytes
 
 func update_footprints() -> void:
 	if context == null: return
@@ -620,14 +579,15 @@ func update_footprints() -> void:
 		for model in groups.keys():
 			if not wanted.has(model):
 				drop_group(model)
-		context.live_centre = last_request
+		# Around what is shown, which may be a step behind the camera.
+		context.live_centre = eye_of(selection_packet) if selection_packet.has("eye") else last_request
 		context.live_radius = radius * 0.85 if complete else 0.0
 	var boxes = []
 	for group in groups.values(): boxes.append_array(group.get_meta("footprints", []))
 	context.live_footprints = boxes
 	# Keep the already resolved area clear while the next area is being prepared.
 	context.update_lod()
-	trim()
+	spare_checked = 0
 
 func status() -> String:
 	if not enabled: return MapperI18n.text("Détail automatique désactivé")
@@ -636,49 +596,28 @@ func status() -> String:
 	for model in wanted:
 		if groups.has(model): shown += 1
 	var mode := MapperI18n.text(" · aperçu en déplacement") if requested_fast_travel else (MapperI18n.text(" · limite %d") % model_limit if available_models > total else "")
-	return MapperI18n.text("HD auto %d/%d · à préparer %d") % [shown, total, remaining + compilation_wait.size()] + mode
+	return MapperI18n.text("HD auto %d/%d · à préparer %d") % [shown, total, remaining] + mode
 
 func begin_shutdown() -> void:
 	stopping = true
 	MapperDocument.write_atomic(control_dir + "/stop", "stop")
-	pending.clear()
-	native_pending.clear()
-	compilation_wait.clear()
 	geometry_jobs.clear()
+	load_mutex.lock()
+	for model in load_queue: loading.erase(model)
+	load_queue.clear()
+	load_mutex.unlock()
+	stop_loaders()
+
+func stop_loaders() -> void:
+	for thread in loaders: load_signal.post()
+	for thread in loaders: thread.wait_to_finish()
+	loaders.clear()
+	loading.clear()
 
 func _exit_tree() -> void:
 	if geometry_thread != null: geometry_thread.wait_to_finish()
-	for job in workers: job.thread.wait_to_finish()
-
-
-func share_textures(file: String, state: GLTFState) -> void:
-	var json = state.get_json()
-	var images = state.get_images()
-	var originals = {}
-	var source = FileAccess.open(file, FileAccess.READ)
-	if source == null: return
-	source.seek(12)
-	var bin_start = 28 + source.get_32()
-	for i in images.size():
-		if images[i] == null: continue
-		var key := MAP_SURFACE.texture_digest(source, json, i, bin_start)
-		if key.is_empty(): continue
-		texture_mutex.lock()
-		var shared = texture_pool[key].get_ref() if texture_pool.has(key) else null
-		if shared == null:
-			shared = images[i]
-			texture_pool[key] = weakref(shared)
-		texture_mutex.unlock()
-		originals[images[i].get_instance_id()] = shared
-		images[i] = shared
-	state.set_images(images)
-	for mat in state.get_materials():
-		if not mat is BaseMaterial3D: continue
-		for property in mat.get_property_list():
-			if not str(property.name).ends_with("_texture"): continue
-			var texture = mat.get(str(property.name))
-			if texture is Texture2D and originals.has(texture.get_instance_id()):
-				mat.set(str(property.name), originals[texture.get_instance_id()])
+	stopping = true
+	stop_loaders()
 
 func release_graphics() -> void:
 	for group in groups.values(): group.queue_free()
@@ -687,48 +626,18 @@ func release_graphics() -> void:
 	geometry_cache.clear()
 	replacements.clear()
 	definitions.clear()
-	texture_pool.clear()
+	hollow.clear()
 	lru.clear()
+	MapperModelFile.trim()
 
-func calibrate_missing_materials(parts: Array) -> void:
-	# A missing RAGE albedo is a neutral editing surface, not an overexposed white plate.
-	for part in parts:
-		for i in part.mesh.get_surface_count():
-			var mat = part.mesh.surface_get_material(i)
-			if not mat is BaseMaterial3D or mat.albedo_texture != null: continue
-			var c = mat.albedo_color
-			if c.r > 0.65 and absf(c.r - c.g) < 0.02 and absf(c.r - c.b) < 0.02:
-				mat.albedo_color = Color(0.45, 0.46, 0.47, c.a)
-
-func finish_native_requests() -> void:
-	for model in native_requests.keys():
-		var file = str(native_requests[model])
-		var state = ResourceLoader.load_threaded_get_status(file)
-		if state == ResourceLoader.THREAD_LOAD_IN_PROGRESS: continue
-		native_requests.erase(model)
-		lod_dirty = true
-		if state != ResourceLoader.THREAD_LOAD_LOADED:
-			if wanted.has(model) and not stopping: pending.append(model)
-			continue
-		var resource = ResourceLoader.load_threaded_get(file)
-		if not resource is MapperWorldModel:
-			if wanted.has(model) and not stopping: pending.append(model)
-			continue
-		calibrate_missing_materials(resource.parts)
-		store_definition(model, file.trim_suffix(".res") + ".glb", {"parts": resource.parts, "bytes": resource.bytes_estimated})
-
-func store_definition(model: String, source: String, data: Dictionary) -> void:
-	var previous: Dictionary = definitions.get(model, {})
-	if previous.get("source") == material_path(model) and source != material_path(model): return
-	if not previous.is_empty():
-		used_bytes -= int(previous.bytes)
-		if groups.has(model): drop_group(model)
-	data.source = source
+func store_definition(model: String, data: Dictionary) -> void:
+	MapperModelFile.dress(data)
+	if definitions.has(model): used_bytes -= int(definitions[model].bytes)
+	data.source = MapperModelFile.path(model)
 	definitions[model] = data
 	used_bytes += int(data.bytes)
 	lru.erase(model)
 	lru.append(model)
-	mount_pending = true
-	lod_dirty = true
-	if not stopping and wanted.has(model) and str(wanted[model].path) != source:
-		queue_definition(model, str(wanted[model].path))
+	if wanted.has(model):
+		mount_pending = true
+		lod_dirty = true

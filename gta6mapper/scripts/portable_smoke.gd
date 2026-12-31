@@ -40,7 +40,7 @@ static func run(app: Node, portable_error: Error) -> bool:
 	var proof := workspace.path_join("smoke-result.json")
 	var problem := ""
 	if portable_error != OK: problem = "payload failed"
-	for required in ["Kit-Props-Custom-VODKA/Vodka091.ps1", "Kit-Props-Custom-VODKA/bin/stream/MapLoader.asi", "tools/mapper-stream-6.exe"]:
+	for required in ["Kit-Props-Custom-VODKA/Vodka091.ps1", "Kit-Props-Custom-VODKA/bin/stream/MapLoader.asi", "tools/mapper-stream-7.exe"]:
 		if not FileAccess.file_exists(workspace.path_join(required)): problem = "missing kit file " + required
 	if "--expect-chooser" in args: problem = "first-run chooser was skipped"
 	if "--expect-unset" in args and FileAccess.file_exists(MapperI18n.SETTINGS): problem = "headless startup wrote a language"

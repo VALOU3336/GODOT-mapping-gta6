@@ -1,0 +1,1061 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 96817a8..00eb013 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3292,6 +3292,19 @@ version = "0.6.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+ 
++[[package]]
++name = "mapper-stream"
++version = "0.1.0"
++dependencies = [
++ "anyhow",
++ "openrage-app",
++ "rage-formats",
++ "rage-rpf",
++ "rayon",
++ "serde_json",
++ "sha2",
++]
++
+ [[package]]
+ name = "matchers"
+ version = "0.2.0"
+@@ -4645,6 +4658,7 @@ dependencies = [
+  "rage-core",
+  "rage-resource",
+  "roxmltree",
++ "sha2",
+  "symphonia",
+  "texpresso",
+  "texture2ddecoder",
+diff --git a/crates/openrage-app/src/gta6/textures.rs b/crates/openrage-app/src/gta6/textures.rs
+index 8e5ffb4..acf681a 100644
+--- a/crates/openrage-app/src/gta6/textures.rs
++++ b/crates/openrage-app/src/gta6/textures.rs
+@@ -86,6 +86,12 @@ impl Catalog {
+         Some(texture)
+     }
+ 
++    /// The texture with this key and every smaller level, read anew: for a caller that keeps it itself.
++    pub fn levels(&self, key: u64, side: u32) -> Option<Texture> {
++        let (pool, number) = *self.by_key.get(&key)?;
++        self.pools[pool].1.texture_levels(number, Some(side)).ok()
++    }
++
+     /// The picture of four terrain layers side by side (see
+     /// [`rage_formats::drawable::terrain_atlas_name`]), each `side / 2` wide
+     /// and high, the same for all that use it at the time.
+@@ -188,6 +194,25 @@ pub fn shared_for(game_dir: &Path, drawables: &[(String, Drawable)], side: u32,
+     textures
+ }
+ 
++/// Read the channels that the mapper writes. Use the actual material bindings,
++/// including fallback base maps and secondary samplers used on signs and walls.
++pub fn mapper_materials(game_dir: &Path, drawables: &[(String, Drawable)], side: u32) -> Vec<Arc<Texture>> {
++    let visible = drawables.iter().flat_map(|(_, d)| &d.shaders).filter(|shader| !shader.is_unseen());
++    let mut keys: Vec<u64> = visible.clone().flat_map(|shader| {
++        [shader.base_texture(), shader.overlay_texture(), shader.terrain_mask()].into_iter().flatten()
++    }).filter_map(|name| u64::from_str_radix(name, 16).ok()).collect();
++    keys.sort_unstable();
++    keys.dedup();
++    let mut atlases: Vec<_> = visible.filter_map(|shader| shader.terrain()).collect();
++    atlases.sort_unstable();
++    atlases.dedup();
++    if keys.is_empty() && atlases.is_empty() { return Vec::new(); }
++    let catalog = catalog(game_dir);
++    let mut textures: Vec<_> = keys.into_iter().filter_map(|key| catalog.shared(key, side)).collect();
++    textures.extend(atlases.into_iter().filter_map(|atlas| catalog.atlas(atlas, side)));
++    textures
++}
++
+ /// The textures the shaders of these drawables name, from the pools of the
+ /// game: a dictionary of them, `None` if none was found.
+ pub fn for_drawables(game_dir: &Path, drawables: &[(String, Drawable)]) -> Option<TextureDictionary> {
+diff --git a/crates/openrage-app/src/gta6/world.rs b/crates/openrage-app/src/gta6/world.rs
+index 429e2b3..47778a3 100644
+--- a/crates/openrage-app/src/gta6/world.rs
++++ b/crates/openrage-app/src/gta6/world.rs
+@@ -9,7 +9,7 @@
+ use std::collections::{BTreeMap, HashMap, HashSet};
+ use std::path::{Path, PathBuf};
+ use std::sync::atomic::{AtomicUsize, Ordering};
+-use std::sync::{Arc, Mutex};
++use std::sync::{Arc, Mutex, OnceLock};
+ 
+ use crate::world::Levels;
+ use anyhow::{Context, Result};
+@@ -24,6 +24,8 @@ use rayon::prelude::*;
+ use crate::models::LoadedModel;
+ use crate::world::MapScene;
+ 
++pub mod instances;
++
+ const MAGIC: &[u8; 8] = b"ORG6MAP2";
+ 
+ /// Levels of detail: the models seen close, and the ones that stand for whole
+@@ -40,6 +42,8 @@ pub enum Quality {
+     Near,
+     /// From up close: normal and specular maps too.
+     Close,
++    /// Full-size colour, mask and layer textures consumed by the mapper.
++    Mapper,
+ }
+ 
+ impl Quality {
+@@ -47,7 +51,7 @@ impl Quality {
+         match self {
+             Self::Far => 256,
+             Self::Near => 512,
+-            Self::Close => 1024,
++            Self::Close | Self::Mapper => 1024,
+         }
+     }
+ }
+@@ -557,6 +561,14 @@ impl Models<'_> {
+ 
+     /// Loads models; those that cannot be read are left out.
+     fn load(&self, wanted: &[u32], quality: Quality, progress: &(dyn Fn(usize, usize) + Sync)) -> Vec<Loaded> {
++        let output = Mutex::new(Vec::new());
++        self.load_each(wanted, quality, progress, &|model| {
++            output.lock().unwrap_or_else(|e| e.into_inner()).push(model);
++        });
++        output.into_inner().unwrap_or_else(|e| e.into_inner())
++    }
++
++    fn load_each(&self, wanted: &[u32], quality: Quality, progress: &(dyn Fn(usize, usize) + Sync), accept: &(dyn Fn(Loaded) + Sync)) {
+         // Archives are opened once: that takes longer than reading a model.
+         let mut archives: BTreeMap<String, Vec<(String, u32, Source)>> = BTreeMap::new();
+         for &model in wanted {
+@@ -571,21 +583,22 @@ impl Models<'_> {
+         progress(0, total);
+         archives
+             .into_par_iter()
+-            .flat_map(|(archive, files)| {
++            .for_each(|(archive, files)| {
+                 let opened = match rage_mods::resolve(self.game, &archive, None) {
+                     Ok((Node9::Rpf9Dir(rpf, _), _)) => rpf.entries().ok().map(|entries| (rpf, entries)),
+                     _ => None,
+                 };
+-                files.into_par_iter().filter_map(move |(file, model, source)| {
++                files.into_par_iter().for_each(|(file, model, source)| {
+                     let loaded = opened.as_ref().and_then(|(rpf, entries)| {
+                         let i = rpf.find(entries, &file)?;
+                         crate::progress::quietly(|| load_model(self.game, rpf, i, &source, quality)).ok()
+                     });
+                     progress(count.fetch_add(1, Ordering::Relaxed) + 1, total);
+-                    loaded.map(|(name, loaded)| (model, name, loaded))
+-                })
+-            })
+-            .collect()
++                    if let Some((name, loaded)) = loaded {
++                        accept((model, name, loaded));
++                    }
++                });
++            });
+     }
+ }
+ 
+@@ -615,7 +628,8 @@ fn scene(
+     Ok(MapScene { models, objects: objects.len(), missing })
+ }
+ 
+-fn load_model(game: &Path, rpf: &Rpf9, i: usize, source: &Source, quality: Quality) -> Result<(String, LoadedModel)> {
++/// The name of a model and its drawables, which name their textures.
++fn read_drawables(rpf: &Rpf9, i: usize, source: &Source) -> Result<(String, Vec<(String, Drawable)>)> {
+     let (Source::File(vpath) | Source::Child(vpath, _)) = source;
+     let mut drawables: Vec<(String, Drawable)> = crate::gta6_models::load(rpf, i)?;
+     if let Source::Child(_, k) = source {
+@@ -627,10 +641,19 @@ fn load_model(game: &Path, rpf: &Rpf9, i: usize, source: &Source, quality: Quali
+         Source::File(_) => vpath.rsplit('/').next().unwrap_or(vpath).to_owned(),
+         Source::Child(..) => drawables[0].0.clone(),
+     };
+-    let textures = crate::gta6_textures::shared_for(game, &drawables, quality.side(), quality == Quality::Close);
++    Ok((name.trim_end_matches(".#dr").trim_end_matches(".#ft").to_owned(), drawables))
++}
++
++fn load_model(game: &Path, rpf: &Rpf9, i: usize, source: &Source, quality: Quality) -> Result<(String, LoadedModel)> {
++    let (name, drawables) = read_drawables(rpf, i, source)?;
++    let textures = if quality == Quality::Mapper {
++        crate::gta6_textures::mapper_materials(game, &drawables, quality.side())
++    } else {
++        crate::gta6_textures::shared_for(game, &drawables, quality.side(), quality == Quality::Close)
++    };
+     let mut model = LoadedModel::from_drawables(drawables);
+     model.set_shared(textures);
+-    Ok((name.trim_end_matches(".#dr").trim_end_matches(".#ft").to_owned(), model))
++    Ok((name, model))
+ }
+ 
+ /// The whole map, as it looks from afar.
+@@ -695,8 +718,14 @@ pub struct Lod {
+     /// What each node stands for, among the nodes.
+     children: Vec<Vec<u32>>,
+     roots: Vec<u32>,
++    archives: Archives,
+ }
+ 
++/// Archives opened so far: opening one takes longer than reading a model from it.
++type Archives = Mutex<HashMap<String, Arc<OnceLock<Option<Arc<Rpf9>>>>>>;
++/// Open archives are forgotten together at this number.
++const MAX_ARCHIVES: usize = 768;
++
+ /// The close objects of a map file, with the node they are part of.
+ #[derive(Default)]
+ pub struct Close {
+@@ -740,7 +769,7 @@ impl Lod {
+                 None => roots.push(i as u32),
+             }
+         }
+-        Self { game: game.to_owned(), map, files, by_key, children, roots }
++        Self { game: game.to_owned(), map, files, by_key, children, roots, archives: Archives::default() }
+     }
+ 
+     /// The models of the farthest level.
+@@ -754,39 +783,114 @@ impl Lod {
+         self.files.contains_key(&model) || self.map.children.contains_key(&model)
+     }
+ 
++    /// Filename used by the mapper to prioritize terrain over small distant dressing.
++    pub fn mapper_label(&self, model: u32) -> &str {
++        self.files.get(&model).map(|p|p.rsplit('/').next().unwrap_or(p)).unwrap_or("")
++    }
++
+     /// Loads models.
+     pub fn load(&self, models: &[u32], quality: Quality, progress: &(dyn Fn(usize, usize) + Sync)) -> Vec<Loaded> {
+         let of = Models { game: &self.game, files: &self.files, map: &self.map };
+         of.load(models, quality, progress)
+     }
+ 
++    /// An archive of the game, opened by the first thread that needs it.
++    fn archive(&self, path: &str) -> Option<Arc<Rpf9>> {
++        let slot = {
++            let mut known = self.archives.lock().unwrap_or_else(|e| e.into_inner());
++            if known.len() >= MAX_ARCHIVES && !known.contains_key(path) {
++                known.clear();
++            }
++            Arc::clone(known.entry(path.to_owned()).or_default())
++        };
++        // Opening one works on several threads: not on those that may be waiting for it here.
++        slot.get_or_init(|| rage_rpf::in_own_threads(|| match rage_mods::resolve(&self.game, path, None) {
++            Ok((Node9::Rpf9Dir(rpf, _), _)) => Some(rpf),
++            _ => None,
++        })).clone()
++    }
++
++    /// Reads files of the game side by side.
++    fn each_kept(&self, files: &[&str], work: impl Fn(&Rpf9, usize, &str) + Sync) {
++        files.par_iter().for_each(|vpath| {
++            let Some((archive, file)) = vpath.rsplit_once(".rpf/") else { return };
++            let Some(rpf) = self.archive(&format!("{archive}.rpf")) else { return };
++            if let Some(i) = rpf.entries().ok().and_then(|entries| rpf.find(&entries, file)) {
++                work(&rpf, i, vpath);
++            }
++        });
++    }
++
++    /// The name of a model and its drawables, without the textures they name.
++    pub fn drawables(&self, model: u32) -> Option<(String, Vec<(String, Drawable)>)> {
++        let source = Models { game: &self.game, files: &self.files, map: &self.map }.source(model)?;
++        let (Source::File(vpath) | Source::Child(vpath, _)) = &source;
++        let (archive, file) = vpath.rsplit_once(".rpf/")?;
++        let rpf = self.archive(&format!("{archive}.rpf"))?;
++        let i = rpf.find(&*rpf.entries().ok()?, file)?;
++        crate::progress::quietly(|| read_drawables(&rpf, i, &source)).ok()
++    }
++
++    /// The hash of a model by its name, in a file of its own or in a dictionary; or by the hash itself.
++    pub fn model_named(&self, name: &str) -> Option<u32> {
++        let hash = || u32::from_str_radix(name, 16).ok().filter(|_| name.len() == 8);
++        Some(joaat(name)).filter(|named| self.has_model(*named)).or_else(|| hash().filter(|hash| self.has_model(*hash)))
++    }
++
++    /// Delivers each decoded model as it becomes available, on its worker thread.
++    pub fn load_each(&self, models: &[u32], quality: Quality, accept: &(dyn Fn(Loaded) + Sync)) {
++        Models { game: &self.game, files: &self.files, map: &self.map }
++            .load_each(models, quality, &|_, _| {}, accept);
++    }
++
+     /// The map files with close objects near a place.
+     pub fn near(&self, eye: &[f32; 3], range: f32) -> HashSet<u32> {
+         let near = |(_, lo, hi): &&(String, [f32; 3], [f32; 3])| distance_to_box(eye, lo, hi) < NEAR * range;
+         (0..).zip(&self.map.files).filter(|(_, f)| near(f)).map(|(i, _)| i).collect()
+     }
+ 
++    pub fn placement_files(&self) -> impl Iterator<Item = (u32, &str, [f32; 3], [f32; 3])> {
++        self.map.files.iter().enumerate().map(|(i, (path, lo, hi))| (i as u32, path.as_str(), *lo, *hi))
++    }
++
+     /// Reads the close objects of map files.
+     pub fn read(&self, files: &[u32]) -> Vec<(u32, Close)> {
+         let number: HashMap<&str, u32> = files.iter().map(|i| (self.map.files[*i as usize].0.as_str(), *i)).collect();
+-        let by_archive = by_archive(number.keys().map(|p| (String::new(), (*p).to_owned())).collect(), |_| true);
++        let paths: Vec<&str> = number.keys().copied().collect();
+         let found = Mutex::new(Vec::new());
+-        each_file(
+-            &self.game,
+-            &by_archive,
+-            |rpf, i, vpath| {
+-                let Some(&number) = number.get(vpath.as_str()) else { return };
+-                let entries = crate::metadata::from_rpf9(rpf, i).map(|x| read_map(&x.text).entries).unwrap_or_default();
+-                let close = entries.into_iter().filter(|e| CLOSE.contains(&e.level));
+-                let node = |e: &Entry| e.parent.and_then(|key| self.by_key.get(&key).copied());
+-                let objects = close.map(|e| (node(&e), e.object)).collect();
+-                found.lock().unwrap_or_else(|e| e.into_inner()).push((number, Close { objects }));
+-            },
+-            &|| {},
+-        );
++        self.each_kept(&paths, |rpf, i, vpath| {
++            let Some(&number) = number.get(vpath) else { return };
++            let entries = crate::metadata::from_rpf9(rpf, i).map(|x| read_map(&x.text).entries).unwrap_or_default();
++            let close = entries.into_iter().filter(|e| CLOSE.contains(&e.level));
++            let node = |e: &Entry| e.parent.and_then(|key| self.by_key.get(&key).copied());
++            let objects = close.map(|e| (node(&e), e.object)).collect();
++            found.lock().unwrap_or_else(|e| e.into_inner()).push((number, Close { objects }));
++        });
+         found.into_inner().unwrap_or_else(|e| e.into_inner())
+     }
+ 
++    /// First stand-in for a selected close placement. These are useful as
++    /// visual coverage for the gaps between separate high-detail surfaces.
++    pub fn detail_parents<'a>(
++        &self,
++        close: impl Iterator<Item = &'a Close>,
++        wanted: impl Fn(u32, [f32; 3]) -> bool,
++    ) -> HashMap<u32, Vec<Mat4>> {
++        let mut parents: Vec<_> = close.flat_map(|file| &file.objects)
++            .filter_map(|(node, object)| (*node).filter(|_| wanted(object.model, object.position)))
++            .collect();
++        parents.sort_unstable();
++        parents.dedup();
++        let mut models: HashMap<u32, Vec<Mat4>> = HashMap::new();
++        for parent in parents {
++            let node = &self.map.nodes[parent as usize];
++            if node.level == 1 && self.has_model(node.object.model) {
++                models.entry(node.object.model).or_default().push(node.object.transform());
++            }
++        }
++        models
++    }
++
+     /// What to draw from a place, `range` times as far in detail as the game
+     /// does, of the models there are, with the close
+     /// objects read so far. An object gives way to those it stands for when
+diff --git a/crates/openrage-app/src/gta6/world/instances.rs b/crates/openrage-app/src/gta6/world/instances.rs
+new file mode 100644
+index 0000000..9417b27
+--- /dev/null
++++ b/crates/openrage-app/src/gta6/world/instances.rs
+@@ -0,0 +1,247 @@
++//! Close instanced map props and ground cover stored separately from map entities.
++//! Field offsets are from the game's CMapData declarations, also used by
++//! or-io's GTA VI map streamer in the adjacent OpenRAGE source tree.
++use super::{CLOSE, Lod, Mat4, by_archive, each_file, open_index};
++use anyhow::{Context, Result};
++use rage_formats::meta::{self, Meta};
++use rage_resource::Resource;
++use rage_rpf::Rpf9;
++use std::collections::{HashMap, HashSet};
++use std::path::Path;
++use std::sync::Mutex;
++
++const MAP_DATA: u32 = 0xd359_3fa6;
++const PROP_LIST: u32 = 0xba04_9770;
++const GRASS_LIST: u32 = 0x7c47_5b5d;
++const BATCH_STAND_IN: u32 = (1 << 11) | (1 << 12);
++const MAX_GROUND_PLANTS: usize = 1400;
++type Bounds = ([f32; 3], [f32; 3]);
++type Eye = [f32; 3];
++type Sector = (String, [f32; 3], [f32; 3]);
++
++pub struct InstanceIndex {
++    files: Vec<Sector>,
++    nearby: HashMap<u32, Vec<Batch>>,
++}
++
++struct Batch {
++    model: u32,
++    bounds: Bounds,
++    grass: bool,
++    poses: Vec<Mat4>,
++}
++
++fn bytes<const N: usize>(data: &[u8], at: usize) -> Option<[u8; N]> {
++    data.get(at..at + N)?.try_into().ok()
++}
++
++fn u16_at(data: &[u8], at: usize) -> Option<u16> {
++    Some(u16::from_le_bytes(bytes(data, at)?))
++}
++
++fn u32_at(data: &[u8], at: usize) -> Option<u32> {
++    Some(u32::from_le_bytes(bytes(data, at)?))
++}
++
++fn float(data: &[u8], at: usize) -> Option<f32> {
++    let number = f32::from_le_bytes(bytes(data, at)?);
++    number.is_finite().then_some(number)
++}
++
++fn vector(data: &[u8], at: usize) -> Option<[f32; 3]> {
++    Some([float(data, at)?, float(data, at + 4)?, float(data, at + 8)?])
++}
++
++fn bounds(data: &[u8], at: usize) -> Option<Bounds> {
++    let min = vector(data, at)?;
++    let max = vector(data, at + 16)?;
++    (0..3).all(|axis| min[axis] <= max[axis]).then_some((min, max))
++}
++
++fn distance_to_box(eye: &Eye, lo: &Eye, hi: &Eye) -> f32 {
++    (eye[0] - eye[0].clamp(lo[0], hi[0])).hypot(eye[1] - eye[1].clamp(lo[1], hi[1]))
++}
++
++fn records<'a>(meta: &'a Meta, data: &[u8], at: usize, stride: usize) -> Option<std::slice::ChunksExact<'a, u8>> {
++    let size = usize::from(u16_at(data, at + 8)?);
++    if size == 0 || size > usize::from(u16_at(data, at + 10)?) {
++        return None;
++    }
++    let pointer = u64::from_le_bytes(bytes(data, at)?);
++    Some(meta.target(pointer)?.get(..size.checked_mul(stride)?)?.chunks_exact(stride))
++}
++
++fn groups(meta: &Meta) -> impl Iterator<Item = (bool, &[u8])> {
++    let root = meta.blocks_of(MAP_DATA).into_iter().next().unwrap_or_default();
++    let props = (meta.struct_size(PROP_LIST) == Some(0x170))
++        .then(|| records(meta, root, 0x148, 0x170)).flatten().into_iter().flatten().map(|record| (false, record));
++    let grass = (meta.struct_size(GRASS_LIST) == Some(0x1a0))
++        .then(|| records(meta, root, 0x158, 0x1a0)).flatten().into_iter().flatten().map(|record| (true, record));
++    props.chain(grass).filter(|(grass, record)| {
++        CLOSE.contains(&record[0x7e]) && if *grass {
++            record[0x150] == 0
++        } else {
++            u32_at(record, 0x48).is_some_and(|flags| flags & BATCH_STAND_IN == 0)
++        }
++    })
++}
++
++fn batch_bounds(grass: bool, record: &[u8]) -> Option<Bounds> {
++    bounds(record, if grass { 0x80 } else { 0xa0 })
++}
++
++fn prop_pose(record: &[u8]) -> Option<Mat4> {
++    let [x, y, z] = [vector(record, 0)?, vector(record, 16)?, vector(record, 32)?];
++    Some([
++        x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, z[0], z[1], z[2], 0.0,
++        float(record, 12)?, float(record, 28)?, float(record, 44)?, 1.0,
++    ])
++}
++
++fn grass_pose(record: &[u8], (min, max): Bounds, scale: (f32, f32)) -> Option<Mat4> {
++    let packed = [u16_at(record, 0)?, u16_at(record, 2)?, u16_at(record, 4)?];
++    let position = |axis: usize| min[axis] + (max[axis] - min[axis]) * (f32::from(packed[axis]) / 65535.0);
++    let size = scale.0 + (scale.1 - scale.0) * (f32::from(record[0x0b]) / 255.0);
++    let (sin, cos) = (f32::from(record[0x0d]) * std::f32::consts::TAU / 72.0).sin_cos();
++    Some([
++        cos * size, sin * size, 0.0, 0.0, -sin * size, cos * size, 0.0, 0.0, 0.0, 0.0, size, 0.0,
++        position(0), position(1), position(2), 1.0,
++    ])
++}
++
++fn load_meta(rpf: &Rpf9, entry: usize) -> Option<Meta> {
++    let (system, graphics) = crate::rpf9::resource(rpf, entry).ok()?;
++    if !meta::is_gta6(&system) { return None; }
++    meta::parse(&Resource { version: meta::VERSION_RDR2, system, graphics }).ok()
++}
++
++fn scan(game: &Path) -> Result<Vec<Sector>> {
++    // Most map entries in the original installation are only known by their
++    // archive hash. Use the actual instance lists to index them.
++    let archives = by_archive(open_index(game)?.files_with_extensions(&[".#map"])?, |_| true);
++    let results = Mutex::new(Vec::new());
++    each_file(game, &archives, |rpf, entry, path| {
++        let Some(meta) = load_meta(rpf, entry) else { return };
++        let joined = groups(&meta).filter_map(|(grass, group)| batch_bounds(grass, group)).reduce(|(lo, hi), (a, b)| {
++            (std::array::from_fn(|i| lo[i].min(a[i])), std::array::from_fn(|i| hi[i].max(b[i])))
++        });
++        if let Some((lo, hi)) = joined {
++            results.lock().unwrap_or_else(|e| e.into_inner()).push((path, lo, hi));
++        }
++    }, &|| {});
++    let mut files = results.into_inner().unwrap_or_else(|e| e.into_inner());
++    files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
++    Ok(files)
++}
++
++fn read_batches(rpf: &Rpf9, entry: usize) -> Vec<Batch> {
++    let Some(meta) = load_meta(rpf, entry) else { return Vec::new() };
++    groups(&meta).filter_map(|(grass, group)| {
++        let bounds = batch_bounds(grass, group)?;
++        let model = u32_at(group, 0x44)?;
++        let poses = if grass {
++            let scale = (float(group, 0xa0)?, float(group, 0xa4)?);
++            if scale.0 <= 0.0 || scale.0 > scale.1 { return None; }
++            records(&meta, group, 0x178, 0x10)?.filter_map(|record| grass_pose(record, bounds, scale)).collect()
++        } else {
++            records(&meta, group, 0x90, 0x40)?.filter_map(prop_pose).collect()
++        };
++        Some(Batch { model, bounds, grass, poses })
++    }).collect()
++}
++
++impl InstanceIndex {
++    pub fn open(game: &Path, path: &Path) -> Result<Self> {
++        let key = (game.canonicalize().unwrap_or_else(|_| game.to_owned()), open_index(game)?.changed_at()?.unwrap_or(0));
++        let cached = std::fs::read(path).ok()
++            .and_then(|data| serde_json::from_slice::<((std::path::PathBuf, i64), Vec<Sector>)>(&data).ok())
++            .filter(|(known, _)| *known == key);
++        let files = match cached {
++            Some((_, files)) => files,
++            None => {
++                let files = scan(game)?;
++                anyhow::ensure!(!files.is_empty(), "no close instanced map sectors found");
++                std::fs::create_dir_all(path.parent().context("missing placement cache directory")?)?;
++                let temp = path.with_extension(format!("{}.partial", std::process::id()));
++                std::fs::write(&temp, serde_json::to_vec(&(&key, &files))?)?;
++                std::fs::rename(temp, path)?;
++                files
++            }
++        };
++        Ok(Self { files, nearby: HashMap::new() })
++    }
++
++    pub fn len(&self) -> usize { self.files.len() }
++
++    pub fn collect(
++        &mut self, lod: &Lod, eye: Eye, radius: f32, keep: Option<Eye>,
++        has_model: impl Fn(u32) -> bool, placements: &mut HashMap<u32, Vec<Mat4>>,
++    ) -> HashSet<u32> {
++        self.forget(|distance| {
++            distance(&eye) <= radius + 64.0 || keep.is_some_and(|next| distance(&next) <= radius + 32.0)
++        });
++        let missing = self.missing(&eye, radius);
++        self.load(lod, &missing);
++        self.place(eye, radius, has_model, placements)
++    }
++
++    /// The sectors with instances within `radius`, on the ground, of a place.
++    fn around(&self, eye: &Eye, radius: f32) -> impl Iterator<Item = u32> {
++        self.files.iter().enumerate().filter(move |(_, (_, lo, hi))| distance_to_box(eye, lo, hi) <= radius).map(|(i, _)| i as u32)
++    }
++
++    /// Those of them that are not read yet.
++    pub fn missing(&self, eye: &Eye, radius: f32) -> Vec<u32> {
++        self.around(eye, radius).filter(|i| !self.nearby.contains_key(i)).collect()
++    }
++
++    /// Lets go of the sectors `keep` does not want; it is given how far a sector is from a place.
++    pub fn forget(&mut self, keep: impl Fn(&dyn Fn(&Eye) -> f32) -> bool) {
++        let files = &self.files;
++        self.nearby.retain(|i, _| {
++            let (_, lo, hi) = &files[*i as usize];
++            keep(&|eye| distance_to_box(eye, lo, hi))
++        });
++    }
++
++    pub fn load(&mut self, lod: &Lod, sectors: &[u32]) {
++        let needed: HashMap<&str, u32> = sectors.iter().map(|&i| (self.files[i as usize].0.as_str(), i)).collect();
++        let paths: Vec<&str> = needed.keys().copied().collect();
++        let loaded = Mutex::new(Vec::new());
++        lod.each_kept(&paths, |rpf, entry, path| {
++            if let Some(&i) = needed.get(path) {
++                let batches = read_batches(rpf, entry);
++                loaded.lock().unwrap_or_else(|e| e.into_inner()).push((i, batches));
++            }
++        });
++        // A sector that cannot be read must not be asked for again and again.
++        self.nearby.extend(sectors.iter().map(|i| (*i, Vec::new())));
++        self.nearby.extend(loaded.into_inner().unwrap_or_else(|e| e.into_inner()));
++    }
++
++    /// Adds the instances read so far that are near a place. The models that are only ground cover.
++    pub fn place(
++        &self, eye: Eye, radius: f32, has_model: impl Fn(u32) -> bool, placements: &mut HashMap<u32, Vec<Mat4>>,
++    ) -> HashSet<u32> {
++        let mut ground = Vec::new();
++        let ground_radius = radius.min(22.0);
++        for batch in self.around(&eye, radius).filter_map(|i| self.nearby.get(&i)).flatten() {
++            let (lo, hi) = &batch.bounds;
++            let limit = if batch.grass { ground_radius } else { radius };
++            if !has_model(batch.model) || distance_to_box(&eye, lo, hi) > limit { continue; }
++            for pose in &batch.poses {
++                let distance = (pose[12] - eye[0]).powi(2) + (pose[13] - eye[1]).powi(2);
++                if distance > limit * limit || (pose[14] - eye[2]).abs() > 80.0 { continue; }
++                if batch.grass { ground.push((distance, batch.model, *pose)); }
++                else { placements.entry(batch.model).or_default().push(*pose); }
++            }
++        }
++        let mut visual_only = HashSet::new();
++        ground.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
++        for (_, model, pose) in ground.into_iter().take(MAX_GROUND_PLANTS) {
++            if !placements.contains_key(&model) { visual_only.insert(model); }
++            placements.entry(model).or_default().push(pose);
++        }
++        visual_only
++    }
++}
+diff --git a/crates/openrage-app/src/models.rs b/crates/openrage-app/src/models.rs
+index 27f1278..00180a5 100644
+--- a/crates/openrage-app/src/models.rs
++++ b/crates/openrage-app/src/models.rs
+@@ -1396,6 +1396,14 @@ const PED_GROUP_LABELS: &[(&str, &str)] = &[
+ /// Exports the model as shown by `look` as `.glb` (one node per part,
+ /// material colours as base colour factors, hidden materials left out).
+ pub fn to_glb(model: &LoadedModel, name: &str, look: &Look) -> Option<Vec<u8>> {
++    export_glb(model, name, look, None)
++}
++
++pub fn to_mapper_glb(model: &LoadedModel, name: &str, image_path: &dyn Fn(&[u8]) -> Option<String>) -> Option<Vec<u8>> {
++    export_glb(model, name, &model.default_look(), Some(image_path))
++}
++
++fn export_glb(model: &LoadedModel, name: &str, look: &Look, image_path: Option<&dyn Fn(&[u8]) -> Option<String>>) -> Option<Vec<u8>> {
+     let meshes: Vec<(&str, &Drawable)> = model.drawables.iter().map(|(n, d)| (n.as_str(), d)).collect();
+     let nodes: Vec<rage_formats::gltf::Node> = model
+         .shown(&look.parts)
+@@ -1404,14 +1412,15 @@ pub fn to_glb(model: &LoadedModel, name: &str, look: &Look) -> Option<Vec<u8>> {
+     if nodes.is_empty() {
+         return None;
+     }
+-    Some(rage_formats::gltf::write_glb_scene_with_skins(
+-        name,
+-        &meshes,
+-        &nodes,
+-        &|d, t| model.texture(&model.drawables[d].1, t),
+-        &|d, s| model.tint(look, d, s as u16),
+-        &|d| model.export_skeleton(d),
+-    ))
++    let lookup = |d: usize, t: &str| model.texture(&model.drawables[d].1, t);
++    let material = |d: usize, s: usize| model.tint(look, d, s as u16);
++    let skeleton = |d| model.export_skeleton(d);
++    let glb = if let Some(image_path) = image_path {
++        rage_formats::gltf::write_mapper_scene(name, &meshes, &nodes, &lookup, &material, &skeleton, image_path)
++    } else {
++        rage_formats::gltf::write_glb_scene_with_skins(name, &meshes, &nodes, &lookup, &material, &skeleton)
++    };
++    Some(glb)
+ }
+ 
+ impl LoadedModel {
+diff --git a/crates/rage-formats/Cargo.toml b/crates/rage-formats/Cargo.toml
+index d43f1c9..49b6e6a 100644
+--- a/crates/rage-formats/Cargo.toml
++++ b/crates/rage-formats/Cargo.toml
+@@ -6,6 +6,7 @@ edition.workspace = true
+ license.workspace = true
+ 
+ [dependencies]
++sha2.workspace = true
+ rage-core.workspace = true
+ rage-resource.workspace = true
+ png = "0.18"
+diff --git a/crates/rage-formats/src/lib.rs b/crates/rage-formats/src/lib.rs
+index e0b6fcd..4b7f4ad 100644
+--- a/crates/rage-formats/src/lib.rs
++++ b/crates/rage-formats/src/lib.rs
+@@ -38,6 +38,7 @@ pub fn png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, ::png::Encod
+     let mut out = Vec::new();
+     {
+         let mut enc = ::png::Encoder::new(&mut out, width, height);
++        enc.set_compression(::png::Compression::Fast);
+         enc.set_color(::png::ColorType::Rgba);
+         enc.set_depth(::png::BitDepth::Eight);
+         let mut w = enc.write_header()?;
+diff --git a/crates/rage-formats/src/model/gltf.rs b/crates/rage-formats/src/model/gltf.rs
+index cc0ed42..c5b5150 100644
+--- a/crates/rage-formats/src/model/gltf.rs
++++ b/crates/rage-formats/src/model/gltf.rs
+@@ -5,6 +5,29 @@
+ //! placements stay in the game's coordinates.
+ 
+ use std::fmt::Write;
++use std::{collections::HashMap, sync::{Arc,Mutex,OnceLock}};
++use sha2::{Digest,Sha256};
++
++// Mapper stream: a shared game texture must not be decoded and PNG-encoded for every prop.
++fn mapper_texture_png(texture: &Texture) -> Option<Arc<Vec<u8>>> {
++    struct Cache { bytes: usize, images: HashMap<[u8;32],Arc<Vec<u8>>> }
++    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
++    let mut digest=Sha256::new();
++    for value in [texture.width,texture.height,texture.format.0] {digest.update(value.to_le_bytes());}
++    digest.update(&texture.data);
++    let key:[u8;32]=digest.finalize().into();
++    let cache=CACHE.get_or_init(||Mutex::new(Cache{bytes:0,images:HashMap::new()}));
++    if let Some(png)=cache.lock().unwrap_or_else(|e|e.into_inner()).images.get(&key) {return Some(Arc::clone(png));}
++    let rgba=texture.to_rgba()?;
++    let png=Arc::new(crate::png(texture.width,texture.height,&rgba).ok()?);
++    let mut cache=cache.lock().unwrap_or_else(|e|e.into_inner());
++    if let Some(existing) = cache.images.get(&key) { return Some(Arc::clone(existing)); }
++    if cache.bytes+png.len()>192*1024*1024 {cache.images.clear();cache.bytes=0;}
++    cache.bytes+=png.len();
++    cache.images.insert(key,Arc::clone(&png));
++    Some(png)
++}
++
+ 
+ use crate::drawable::{Drawable, Mesh, Shader, Skeleton};
+ use crate::math::{self, Mat4};
+@@ -179,7 +202,26 @@ pub fn write_glb_scene_with_skins<'a, 's>(
+     material: &dyn Fn(usize, usize) -> Option<[f32; 4]>,
+     skeleton: &dyn Fn(usize) -> Option<&'s Skeleton>,
+ ) -> Vec<u8> {
+-    let inputs = Inputs { lookup, material };
++    write_scene(name, drawables, nodes, Inputs { lookup, material, image_path: None, map_materials: false }, skeleton)
++}
++
++/// Scene for the map editor, including the textures and weights of its layered materials.
++pub fn write_mapper_scene<'a, 's>(
++    name: &str,
++    drawables: &[(&str, &Drawable)],
++    nodes: &[Node],
++    lookup: &dyn Fn(usize, &str) -> Option<&'a Texture>,
++    material: &dyn Fn(usize, usize) -> Option<[f32; 4]>,
++    skeleton: &dyn Fn(usize) -> Option<&'s Skeleton>,
++    image_path: &dyn Fn(&[u8]) -> Option<String>,
++) -> Vec<u8> {
++    write_scene(name, drawables, nodes, Inputs { lookup, material, image_path: Some(image_path), map_materials: true }, skeleton)
++}
++
++fn write_scene<'s>(
++    name: &str, drawables: &[(&str, &Drawable)], nodes: &[Node],
++    inputs: Inputs<'_, '_>, skeleton: &dyn Fn(usize) -> Option<&'s Skeleton>,
++) -> Vec<u8> {
+     let mut parts = SceneParts::default();
+     let mut meshes_json = Vec::new();
+     let mut mesh_of = vec![[None; 2]; drawables.len()];
+@@ -306,6 +348,8 @@ fn push_skinned_nodes<'s>(
+ struct Inputs<'s, 'a> {
+     lookup: &'s dyn Fn(usize, &str) -> Option<&'a Texture>,
+     material: &'s dyn Fn(usize, usize) -> Option<[f32; 4]>,
++    image_path: Option<&'s dyn Fn(&[u8]) -> Option<String>>,
++    map_materials: bool,
+ }
+ 
+ /// The binary data and the JSON fragments of the scene's materials and textures.
+@@ -338,25 +382,47 @@ impl SceneParts {
+ 
+     /// The material of shader `si` of drawable `di`.
+     fn material_json(&mut self, inputs: &Inputs, (di, dname): (usize, &str), (si, shader): (usize, &Shader)) -> String {
+-        let tex_name = shader.base_texture().map(str::to_owned);
++        let tex_name = shader.base_texture();
++        let overlay = inputs.map_materials.then(|| shader.overlay_texture()).flatten();
++        let base = tex_name.and_then(|texture| self.texture_index(inputs, di, texture));
++        let terrain = inputs.map_materials.then(|| shader.terrain()).flatten()
++            .and_then(|texture| self.texture_index(inputs, di, texture));
++        let overlay = overlay.filter(|texture| Some(*texture) != tex_name)
++            .and_then(|texture| self.texture_index(inputs, di, texture));
++        let second_uv = shader.sampler(crate::drawable::param::LAYER_1_TEX).is_none();
++        let base_uv = if base.is_none() && overlay.is_some() && second_uv { 1 } else { 0 };
++        let colour = base.or(overlay);
+         let mut pbr = String::from("\"metallicFactor\":0,\"roughnessFactor\":0.8");
+         if let Some(tint) = (inputs.material)(di, si).filter(|t| *t != [1.0; 4]) {
+             let [r, g, b, a] = tint.map(finite);
+             pbr.push_str(&format!(",\"baseColorFactor\":[{r},{g},{b},{a}]"));
+         }
+-        if let Some(tn) = &tex_name
+-            && let Some(ti) = self.texture_index(inputs, di, tn)
+-        {
+-            pbr.push_str(&format!(",\"baseColorTexture\":{{\"index\":{ti}}}"));
++        if let Some(ti) = colour {
++            let _ = write!(pbr, ",\"baseColorTexture\":{{\"index\":{ti}");
++            if base_uv == 1 { pbr.push_str(",\"texCoord\":1"); }
++            pbr.push('}');
++        }
++        let label = tex_name.map(str::to_owned).unwrap_or_else(|| format!("{dname}_shader_{si}"));
++        let mut extras = String::new();
++        if let Some(atlas) = terrain {
++            let _ = write!(extras, ",\"extras\":{{\"mapper_terrain\":{atlas}");
++            if let Some(mask) = shader.terrain_mask().and_then(|texture| self.texture_index(inputs, di, texture)) {
++                let _ = write!(extras, ",\"mapper_lookup\":{mask}");
++            }
++            extras.push('}');
++        } else if let Some(overlay) = overlay.filter(|_| !crate::shaders::is_decal(shader.name_hash)) {
++            let only = base.is_none();
++            let _ = write!(extras, ",\"extras\":{{\"mapper_overlay\":{overlay},\"mapper_overlay_uv2\":{second_uv},\"mapper_overlay_only\":{only}}}");
+         }
+-        let label = tex_name.unwrap_or_else(|| format!("{dname}_shader_{si}"));
+         // Skin shaders keep other data in the texture's alpha.
+-        let alpha = if crate::shaders::alpha_is_not_opacity(shader.name_hash) {
++        let alpha = if crate::shaders::is_decal(shader.name_hash) {
++            "\"alphaMode\":\"BLEND\""
++        } else if crate::shaders::alpha_is_not_opacity(shader.name_hash) {
+             "\"alphaMode\":\"OPAQUE\""
+         } else {
+             "\"alphaMode\":\"MASK\",\"alphaCutoff\":0.3"
+         };
+-        format!("{{\"name\":\"{}\",\"pbrMetallicRoughness\":{{{pbr}}},{alpha},\"doubleSided\":true}}", esc(&label))
++        format!("{{\"name\":\"{}\",\"pbrMetallicRoughness\":{{{pbr}}},{alpha},\"doubleSided\":true{extras}}}", esc(&label))
+     }
+ 
+     /// The texture `tn` of drawable `di`, embedded on first use.
+@@ -367,10 +433,14 @@ impl SceneParts {
+ 
+     fn embed_texture(&mut self, inputs: &Inputs, di: usize, tn: &str) -> Option<usize> {
+         let t = (inputs.lookup)(di, tn)?;
+-        let rgba = t.to_rgba()?;
+-        let png = crate::png(t.width, t.height, &rgba).ok()?;
+-        let view = self.b.view(&png, None);
+-        self.images.push(format!("{{\"name\":\"{}\",\"bufferView\":{view},\"mimeType\":\"image/png\"}}", esc(tn)));
++        let png = mapper_texture_png(t)?;
++        let location = if let Some(uri) = inputs.image_path.and_then(|put| put(&png)) {
++            format!("\"uri\":\"{}\"", esc(&uri))
++        } else {
++            let view = self.b.view(&png, None);
++            format!("\"bufferView\":{view},\"mimeType\":\"image/png\"")
++        };
++        self.images.push(format!("{{\"name\":\"{}\",{location}}}", esc(tn)));
+         self.textures.push(format!("{{\"source\":{},\"sampler\":0}}", self.images.len() - 1));
+         self.image_of.push((tn.to_owned(), self.textures.len() - 1));
+         Some(self.textures.len() - 1)
+@@ -393,9 +463,19 @@ impl SceneParts {
+             {
+                 continue;
+             }
++            if let Some(shader)=d.shaders.get(mesh.shader as usize) {
++                if shader.is_unseen() {continue;}
++                let missing = shader.base_texture().and_then(|name| (inputs.lookup)(di, name)).is_none()
++                    && !(inputs.map_materials && shader.overlay_texture().and_then(|name| (inputs.lookup)(di, name)).is_some());
++                // Match the native world viewer: an unresolved decal would cover the real surface.
++                if missing && crate::shaders::is_decal(shader.name_hash) {continue;}
++            }
+             let material = material_of.get(mesh.shader as usize).copied();
+             let skinned = rig.is_some_and(|rig| has_skin_weights(mesh, rig.bones.len()));
+-            primitives[usize::from(skinned)].push(primitive_json(&mut self.b, mesh, material, skinned));
++            let map_shader = d.shaders.get(mesh.shader as usize).filter(|_| inputs.map_materials);
++            let terrain = map_shader.and_then(Shader::terrain).is_some_and(|atlas| (inputs.lookup)(di, atlas).is_some());
++            let uv2 = map_shader.is_some_and(|s| s.overlay_texture().is_some() && s.sampler(crate::drawable::param::LAYER_1_TEX).is_none());
++            primitives[usize::from(skinned)].push(primitive_json(&mut self.b, mesh, material, skinned, inputs.map_materials, terrain, uv2));
+         }
+         primitives
+     }
+@@ -447,18 +527,30 @@ impl SceneParts {
+ pub const VERTEX_DATA: &str = "_RAGE_COLOR";
+ 
+ /// One primitive of `mesh`: its attributes and indices go to `b`.
+-fn primitive_json(b: &mut Builder, mesh: &Mesh, material: Option<usize>, skinned: bool) -> String {
++fn primitive_json(
++    b: &mut Builder, mesh: &Mesh, material: Option<usize>, skinned: bool, map_materials: bool, terrain: bool, uv2: bool,
++) -> String {
+     let mut attrs = format!("\"POSITION\":{}", b.floats(&mesh.positions, "VEC3", true));
+     if mesh.normals.len() == mesh.positions.len() {
+         attrs.push_str(&format!(",\"NORMAL\":{}", b.floats(&unit_normals(&mesh.normals), "VEC3", false)));
+     }
+-    if mesh.uvs.len() == mesh.positions.len() {
+-        attrs.push_str(&format!(",\"TEXCOORD_0\":{}", b.floats(&mesh.uvs, "VEC2", false)));
++    let first_uv = (mesh.uvs.len() == mesh.positions.len()).then(|| b.floats(&mesh.uvs, "VEC2", false));
++    if let Some(first) = first_uv {
++        let _ = write!(attrs, ",\"TEXCOORD_0\":{first}");
++    }
++    if uv2 {
++        let second = (mesh.uvs1.len() == mesh.positions.len()).then(|| b.floats(&mesh.uvs1, "VEC2", false)).or(first_uv);
++        if let Some(second) = second { let _ = write!(attrs, ",\"TEXCOORD_1\":{second}"); }
+     }
+     // The games' vertex colours are not a surface colour (baked light, dirt and wetness masks, wind): as
+     // `COLOR_0` a viewer would multiply them into the texture and its alpha. They are kept under a name of
+     // their own, which viewers leave alone.
+-    if mesh.colors.len() == mesh.positions.len() {
++    if terrain {
++        let weights: Vec<_> = if mesh.layer_weights.len() == mesh.positions.len() {
++            mesh.layer_weights.iter().map(|w| [w[0], w[1], w[2], 1.0]).collect()
++        } else { vec![[1.0, 0.0, 0.0, 1.0]; mesh.positions.len()] };
++        let _ = write!(attrs, ",\"COLOR_0\":{}", b.floats(&weights, "VEC4", false));
++    } else if !map_materials && mesh.colors.len() == mesh.positions.len() {
+         attrs.push_str(&format!(",\"{VERTEX_DATA}\":{}", b.floats(&mesh.colors, "VEC4", false)));
+     }
+     if skinned {
+diff --git a/crates/rage-formats/src/texture/ttpf.rs b/crates/rage-formats/src/texture/ttpf.rs
+index 1dcee30..042a373 100644
+--- a/crates/rage-formats/src/texture/ttpf.rs
++++ b/crates/rage-formats/src/texture/ttpf.rs
+@@ -34,7 +34,7 @@
+ 
+ use std::fs::File;
+ use std::io::{Read, Seek, SeekFrom};
+-use std::path::Path;
++use std::path::{Path, PathBuf};
+ use std::sync::Mutex;
+ 
+ use rage_core::bytes::LeRead;
+@@ -262,10 +262,32 @@ fn read_texture_records(file: &mut File, textures: usize) -> Result<(Vec<Descrip
+     Ok((descriptors, keys))
+ }
+ 
++/// The pool's file, opened once per thread that reads it at the time.
++#[derive(Debug)]
++struct Files {
++    path: PathBuf,
++    idle: Mutex<Vec<File>>,
++}
++
++impl Files {
++    fn read(&self, offset: u64, size: usize) -> std::io::Result<Vec<u8>> {
++        let idle = || self.idle.lock().unwrap_or_else(|e| e.into_inner());
++        let known = idle().pop();
++        let mut file = match known {
++            Some(file) => file,
++            None => File::open(&self.path)?,
++        };
++        let mut bytes = vec![0u8; size];
++        let read = file.seek(SeekFrom::Start(offset)).and_then(|_| file.read_exact(&mut bytes));
++        idle().push(file);
++        read.map(|()| bytes)
++    }
++}
++
+ /// An opened texture pool.
+ #[derive(Debug)]
+ pub struct Pool {
+-    file: Mutex<File>,
++    files: Files,
+     virtual_size: u64,
+     chunks: Vec<Chunk>,
+     descriptors: Vec<Descriptor>,
+@@ -288,7 +310,8 @@ impl Pool {
+         let etpf = (24 + table_len as u64).next_multiple_of(256);
+         let textures = read_texture_list_header(&mut file, etpf)?;
+         let (descriptors, keys) = read_texture_records(&mut file, textures)?;
+-        Ok(Pool { file: Mutex::new(file), virtual_size, chunks, descriptors, keys, decode_limit: DEFAULT_DECODE_LIMIT })
++        let files = Files { path: path.to_path_buf(), idle: Mutex::new(vec![file]) };
++        Ok(Pool { files, virtual_size, chunks, descriptors, keys, decode_limit: DEFAULT_DECODE_LIMIT })
+     }
+ 
+     /// Sets how many bytes one step of reading a texture may take, so that a
+@@ -368,11 +391,9 @@ impl Pool {
+             }
+         }
+         let mut out = vec![0u8; size];
+-        let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
+         for c in chunks {
+-            let mut packed = vec![0u8; c.packed];
+-            file.seek(SeekFrom::Start(c.offset))?;
+-            file.read_exact(&mut packed)?;
++            // Unpacking takes longer than reading: threads must not wait for each other here.
++            let packed = self.files.read(c.offset, c.packed)?;
+             let data = match c.codec {
+                 0 => packed,
+                 8 => {
+@@ -408,6 +429,39 @@ impl Pool {
+         self.read(index, max_side, true)
+     }
+ 
++    /// The level [`Pool::texture_with_mips`] starts at with every smaller one the
++    /// pool has, for a graphics card to take as they are. They lie one after the
++    /// other, so one read gets them all and no chunk is unpacked twice.
++    pub fn texture_levels(&self, index: usize, max_side: Option<u32>) -> Result<Texture, TtpfError> {
++        let placed = self.placed(index)?;
++        let levels = &placed.layout.levels;
++        let run = self.candidates(&placed, max_side).first().filter(|_| placed.d.is_2d()).map(|chosen| {
++            let start = levels[*chosen..].iter().map(|l| l.offset).min().unwrap_or(0);
++            (*chosen, start, levels[*chosen].offset + levels[*chosen].region - start)
++        });
++        let Some((chosen, start, size)) = run.filter(|(_, start, size)| self.readable(placed.base + *start as u64, *size))
++        else {
++            return self.texture_with_mips(index, max_side);
++        };
++        let stored = self.read_range(placed.base + start as u64, size)?;
++        let mut data = Vec::with_capacity(size);
++        for level in &levels[chosen..] {
++            let rows = stored.get(level.offset - start..).and_then(|s| placed.layout.untile(level, s.get(..level.region)?));
++            data.extend(rows.ok_or_else(|| invalid("a mip level outside its allocation"))?);
++        }
++        Ok(Texture {
++            name: format!("{index:06}"),
++            width: levels[chosen].pixels.0,
++            height: levels[chosen].pixels.1,
++            depth: 1,
++            levels: (levels.len() - chosen) as u32,
++            format: Format(placed.d.format),
++            dimension: Dimension::Texture2D,
++            usage: 0,
++            data,
++        })
++    }
++
+     fn read(&self, index: usize, max_side: Option<u32>, mips: bool) -> Result<Texture, TtpfError> {
+         let placed = self.placed(index)?;
+         // A level over the decode limit gives way to the next smaller one.
+@@ -663,6 +717,8 @@ mod tests {
+         for (i, pixel) in texture.data.as_chunks::<4>().0.iter().enumerate() {
+             assert_eq!(*pixel, [(i % 64) as u8, (i / 64) as u8, 7, 255]);
+         }
++        let all = pool.texture_levels(0, None).unwrap();
++        assert_eq!((all.levels, &all.data), (1, &texture.data));
+         assert!(matches!(pool.texture(1, None), Err(TtpfError::Unsupported(_))));
+         assert!(pool.texture(2, None).is_err());
+         // The decode limit: first for the pixels, then for the chunk that is
+diff --git a/crates/rage-rpf/src/rpf9/mod.rs b/crates/rage-rpf/src/rpf9/mod.rs
+index 8211f87..2bc7e5a 100644
+--- a/crates/rage-rpf/src/rpf9/mod.rs
++++ b/crates/rage-rpf/src/rpf9/mod.rs
+@@ -46,7 +46,7 @@ use rayon::prelude::*;
+ use crate::RpfError;
+ use crate::rpf9::index::{NativeEntry, Storage};
+ use crate::rpf9::native::NativeArchive;
+-pub use crate::rpf9::native::{add_names, set_name_list};
++pub use crate::rpf9::native::{add_names, names_are_known, set_name_list};
+ 
+ const MAGIC: u32 = 0x5250_4639;
+ /// Length of the header in front of the table of contents.
+diff --git a/crates/rage-rpf/src/rpf9/native.rs b/crates/rage-rpf/src/rpf9/native.rs
+index f3511c5..fd0268a 100644
+--- a/crates/rage-rpf/src/rpf9/native.rs
++++ b/crates/rage-rpf/src/rpf9/native.rs
+@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap};
+ use std::fs::File;
+ use std::io::{Read, Seek, SeekFrom, Write};
+ use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicBool, Ordering};
+ use std::sync::{Arc, Mutex, OnceLock, RwLock};
+ 
+ use rayon::prelude::*;
+@@ -58,6 +59,16 @@ fn listed_name(hash64: u64, hash32: Option<u32>, type_id: u8) -> Option<String>
+     LISTED.read().unwrap_or_else(|e| e.into_inner()).as_ref()?.find(hash64, hash32, type_id)
+ }
+ 
++/// See [`names_are_known`].
++static KNOWN: AtomicBool = AtomicBool::new(false);
++
++/// From now on archives are opened without looking for the names of their files, which means
++/// reading much of what is in them. Files are still found by the path an index has for them:
++/// by the hash of that path in the archive's table, or by the slot it was listed under.
++pub fn names_are_known() {
++    KNOWN.store(true, Ordering::Relaxed);
++}
++
+ type OpenedKey = (PathBuf, u64, u64, Option<std::time::SystemTime>);
+ static OPENED: Mutex<Vec<(OpenedKey, Arc<NativeArchive>)>> = Mutex::new(Vec::new());
+ 
+@@ -82,6 +93,9 @@ pub(crate) fn materials(path: &Path) -> Option<Arc<Materials>> {
+ fn load_materials(executable: &Path) -> Option<Materials> {
+     let bytes = std::fs::read(executable).ok()?;
+     let cipher = Cipher::from_exe(&bytes)?;
++    if KNOWN.load(Ordering::Relaxed) {
++        return Some(Materials { cipher, names: Default::default() });
++    }
+     // Names: path strings of the executable and of the metadata in the two
+     // archives that list most of the game's files.
+     let mut names = rpf9_names::Dictionary::default();
+@@ -256,13 +270,15 @@ impl NativeArchive {
+             return Some(Arc::clone(found));
+         }
+         let mut archive = Self::open(path, base, extent, materials(path)?).ok()?;
+-        let learned = archive.learn_names(path, base);
+-        archive.sniffed = archive.sniff(path, base);
+-        archive.name_entries(&learned);
+-        let mut guessed = archive.guess_names();
+-        if !guessed.is_empty() {
+-            guessed.extend(learned);
+-            archive.name_entries(&guessed);
++        if !KNOWN.load(Ordering::Relaxed) {
++            let learned = archive.learn_names(path, base);
++            archive.sniffed = archive.sniff(path, base);
++            archive.name_entries(&learned);
++            let mut guessed = archive.guess_names();
++            if !guessed.is_empty() {
++                guessed.extend(learned);
++                archive.name_entries(&guessed);
++            }
+         }
+         let archive = Arc::new(archive);
+         let mut opened = OPENED.lock().ok()?;

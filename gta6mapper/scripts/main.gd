@@ -221,6 +221,8 @@ func start_editor() -> void:
 	assets = Assets.new()
 	add_child(assets)
 	register_custom_props()
+	for model in cat.by_name.values(): if model.type != "object": assets.converted[model.name] = true
+	assets.reload_index()
 	assets.ready_model.connect(_model_ready)
 	assets.message.connect(status.bind(true))
 	world_tools = MapperWorldTools.new(self)
@@ -423,6 +425,7 @@ func build_world() -> void:
 		live_world = MapperLiveWorld.new()
 		live_world.camera = cam
 		live_world.context = world
+		assets.provider = live_world.prepare_models
 		world_root.add_child(live_world)
 	var cfg = ConfigFile.new()
 	if cfg.load("user://settings.cfg") == OK:
@@ -549,10 +552,11 @@ func toggle_catalogue_preparation() -> void:
 	if assets.catalogue_pid >= 0:
 		assets.stop_catalogue()
 	else:
-		var models: Array = []
-		for model in cat.by_name.values():
-			if model.type != "ped": models.append(model.name)
-		assets.start_catalogue(models)
+		# What the library shows now comes first.
+		var models := {}
+		for model in results + cat.by_name.values():
+			if model.type != "ped": models[model.name] = true
+		assets.start_catalogue(models.keys())
 
 func update_catalogue_preparation(progress: Dictionary) -> void:
 	var state := str(progress.get("state", "running"))

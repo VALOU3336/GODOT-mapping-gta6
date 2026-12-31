@@ -25,6 +25,8 @@ var timings: Array = []
 var live_footprints: Array = []
 var live_centre := Vector3.ZERO
 var live_radius := 0.0
+# Called with a ray before it is cast: detail around the camera builds its collisions late.
+var before_ray := Callable()
 
 func _ready() -> void:
 	tiles.clear()
@@ -199,8 +201,9 @@ func _exit_tree() -> void:
 
 
 # Physics builds triangle acceleration in the background import thread.
-func pick_surface(from: Vector3, direction: Vector3, distance := 40000.0, ignore: Array[RID] = []):
+func pick_surface(from: Vector3, direction: Vector3, distance := 40000.0, ignore: Array[RID] = [], exact := true):
 	if not active or camera == null: return null
+	if exact and before_ray.is_valid(): before_ray.call(from, direction, distance)
 	var query = PhysicsRayQueryParameters3D.create(from, from + direction * distance, 2)
 	query.hit_back_faces = true
 	query.hit_from_inside = true
